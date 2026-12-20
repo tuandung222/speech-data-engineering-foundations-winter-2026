@@ -1,0 +1,68 @@
+---
+title: "Speech Data Quality Report — Dual-Track ASR & TTS"
+subtitle: "Báo cáo tự động sinh cho lần chạy 2026-12-20"
+---
+
+::: {.callout-note}
+**Run ID:** `speech-capstone-2026-12-20` · **Ngày dữ liệu:** `2026-12-20` · **Thời điểm sinh:** `2026-12-20 13:42:12 UTC`
+
+Báo cáo được sinh tự động bởi `python -m speech_pipeline.capstone`
+và xuất bản lên GitHub Pages qua GitHub Actions.
+:::
+
+## 1. So sánh Phễu Lọc Dual-Track: ASR vs TTS
+
+| Chỉ số | ASR Track (lenient) | TTS Track (studio strict) |
+| --- | ---: | ---: |
+| Đầu vào (`raw_manifest.jsonl`) | 48 | 48 |
+| Loại bởi Acoustic QA | 6 | 18 |
+| Loại trùng lặp audio (PCM SHA-256) | 3 | 3 |
+| Loại lệch audio–text (CPS outlier) | 3 | 4 |
+| **Đầu ra giữ lại** | **36 (75.0%)** | **23 (47.92%)** |
+| **Tổng thời lượng sạch (giây)** | **114.72 s** | **74.96 s** |
+
+### Chi tiết lý do loại — ASR Track
+
+| Lý do | Số clip |
+| --- | ---: |
+| `alignment_outlier` | 3 |
+| `narrow_bandwidth` | 3 |
+| `near_silent` | 2 |
+| `too_short` | 1 |
+
+### Chi tiết lý do loại — TTS Track
+
+| Lý do | Số clip |
+| --- | ---: |
+| `alignment_outlier` | 4 |
+| `clipped` | 3 |
+| `low_sample_rate` | 8 |
+| `narrow_bandwidth` | 4 |
+| `near_silent` | 2 |
+| `too_short` | 1 |
+
+## 2. Speaker-Disjoint Split (TTS Track — Zero Leakage)
+
+| Tập | Số utterance | Tổng thời lượng (s) | Số speaker |
+| --- | ---: | ---: | ---: |
+| `train` | 15 | 50.32 | 5 |
+| `val` | 3 | 9.59 | 1 |
+| `test` | 5 | 15.05 | 2 |
+
+## 3. Hiệu quả Duration Bucketing (giảm lãng phí Padding GPU)
+
+| Chiến lược batch | Số batch | Tổng giây có padding | Giây lãng phí | Tỷ lệ lãng phí |
+| --- | ---: | ---: | ---: | ---: |
+| Naive shuffled | 3 | 88.06 | 13.1 | 14.88% |
+| **Duration-bucketed** | **7** | **76.5** | **1.54** | **2.01%** |
+
+## 4. Đồng bộ Speech Catalog (DuckDB) & Dấu vân tay Manifest
+
+| Thuộc tính | Giá trị |
+| --- | --- |
+| Utterances thêm mới (`added`) | 0 |
+| Cập nhật / Xóa | 2 / 0 |
+| Tổng bản ghi trong `speech_catalog.duckdb` | **23** |
+| Số WebDataset tar shards (`tts_shards/`) | **2** |
+| TTS Manifest SHA-256 | `902f0fe528db3bed0c8ec43f9260a52e1beab902087c172016d400631cc14392` |
+| ASR Manifest SHA-256 | `c77375aa5c036ee9dcc3850fc3dc66eed7bc103c4a39949b327e232c51a802ba` |

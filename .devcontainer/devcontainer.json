@@ -1,0 +1,23 @@
+{
+  "name": "Speech Data Engineering Foundations",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "features": {
+    "ghcr.io/rocker-org/devcontainer-features/quarto-cli:1": {
+      "version": "release"
+    }
+  },
+  "postCreateCommand": "apt-get update && apt-get install -y --no-install-recommends libsndfile1 && pip install --upgrade uv && uv sync",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "quarto.quarto"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+        "editor.formatOnSave": true
+      }
+    }
+  }
+}

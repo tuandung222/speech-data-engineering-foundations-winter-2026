@@ -1,0 +1,71 @@
+---
+title: "Speech Data Engineering cho ASR & TTS"
+subtitle: "Bức tranh toàn cảnh, Audio Codecs, WebDataset Sharding & DuckDB Manifest"
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    incremental: true
+    transition: fade
+---
+
+## 1. Tại sao pipeline Text không dùng thẳng cho Speech được?
+
+- Âm thanh có thêm chiều vật lý: **sample rate, bandwidth, SNR, clipping, silence**.
+- **500,000 file `.wav` rời** làm GPU chờ I/O 70% thời gian.
+- Chia ngẫu nhiên theo câu gây **speaker leakage** nghiêm trọng.
+- **ASR** và **TTS** đòi hỏi hai chuẩn dữ liệu *trái ngược nhau*.
+
+::: {.notes}
+Nhấn mạnh từ đầu rằng đây là khóa học thực chiến thuần CPU — mọi phép đo tín hiệu, QA và sharding đều chạy thật ngay trên laptop và GitHub Actions.
+:::
+
+## 2. ASR vs TTS: Đừng gộp chung 1 ngưỡng lọc!
+
+| Tiêu chí | ASR | TTS |
+| --- | --- | --- |
+| Sample rate | 16 kHz | 22.05 – 48 kHz |
+| Nhiễu nền (SNR) | Khoan dung (≥ 8 dB) | Rất khắt khe (≥ 20 dB) |
+| Clipping | Nhỏ (< 2%) | Gần như 0 (< 0.5%) |
+| Dấu câu transcript | Bỏ dấu câu, lowercase | **Giữ dấu câu** cho prosody |
+
+## 3. Định lý Nyquist & Dung lượng âm thanh
+
+$$
+f_s \ge 2 \cdot f_{\max}, \qquad \text{Bytes/s} = f_s \times \frac{\text{bit\_depth}}{8} \times \text{channels}
+$$
+
+- **1,000 giờ** 24 kHz mono 16-bit: **~161 GB WAV** vs **~80 GB FLAC**.
+- `sf.info()` đọc metadata header cực nhanh mà **không cần decode waveform**.
+
+## 4. Giải pháp cho bài toán Small Files: FLAC + WebDataset
+
+```{mermaid}
+flowchart LR
+    Raw["500k .wav nhỏ rời rạc"] --> FLAC["Nén lossless FLAC (-50% đĩa)"]
+    FLAC --> WDS["WebDataset .tar shards<br/>(utt.flac + utt.json)"]
+    WDS --> GPU["Đọc tuần tự streaming -> GPU luôn no data"]
+```
+
+- Không dùng MP3 bitrate thấp cho TTS (gây méo kim loại, pre-echo).
+
+## 5. Manifest-First Analytics với DuckDB
+
+- Kiểm tra **mất cân bằng speaker** bằng Window Function `SUM(total_sec) OVER ()`.
+- Chia **Duration Buckets** (`<1s`, `1–3s`, `3–6s`, `>6s`).
+- Bắt lỗi lệch phụ đề bằng tốc độ nói:
+  $$\text{CPS} = \frac{\text{len}(\text{transcript})}{\text{duration\_sec}} \notin [5, 28]$$
+
+## 6. Bộ dữ liệu mẫu tích hợp (< 2 MB, deterministic)
+
+- 24 clip **clean studio 24 kHz** (8 speakers, 3 vùng miền)
+- 8 clip **ASR noisy 16 kHz**
+- 3 clip **fake 24 kHz** (gốc 8 kHz upsampled!)
+- 3 **clipped**, 2 **near-silent**, 1 **0.3s**, 1 **stereo 44.1 kHz**
+- 3 **exact audio duplicates** + 3 **misaligned/NFD transcripts**
+
+## 7. Đọc chi tiết & thực hành
+
+- Xem [Module 01 — Audio Formats & Sharding](../docs/01-audio-formats-sharding.qmd)
+- Xem [Module 02 — SQL Analytics trên Speech Manifest](../docs/02-manifest-duckdb-sql.qmd)
+- Chạy ngay: `uv run python labs/lab01_audio_formats_sharding.py`

@@ -1,0 +1,67 @@
+---
+title: "Module 05 & 06 — Vietnamese TN & Speaker-Disjoint Splits"
+subtitle: "Bẫy Unicode NFD vs NFC, tách nhánh TTS/ASR, WER/CER & Zero Speaker Leakage"
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    incremental: true
+    transition: fade
+---
+
+## 1. Kẻ phá hoại thầm lặng: Unicode NFD vs NFC
+
+- Mắt người nhìn giống hệt nhau: `"Việt"` vs `"Việt"`.
+- **NFD (macOS/PDF):** tách dấu thanh thành codepoint riêng (`len = 6`).
+- **NFC (chuẩn Linux/Web):** ký tự tổ hợp sẵn (`len = 4`).
+- Hậu quả: `ref == hyp` trả về **`False`**, điểm **CER vọt lên 30–45% giả tạo**!
+
+## 2. Hai nhánh Text Normalization tiếng Việt
+
+```{mermaid}
+flowchart LR
+    Raw["'Ngày 20/12/2026 tại TP.HCM đạt 95%.'"] --> NFC["Unicode NFC + Verbalize"]
+    NFC --> TTS["TTS: GIỮ dấu câu<br/>(học ngắt nhịp & ngữ điệu)"]
+    NFC --> ASR["ASR: Lowercase + BỎ dấu câu<br/>(target CTC / đánh giá WER)"]
+```
+
+- Đừng quên luật đọc số tiếng Việt: `21` -> *hai mươi mốt*, `25` -> *hai mươi lăm*, `105` -> *một trăm lẻ năm*.
+
+## 3. Đánh giá bằng WER & CER (Levenshtein)
+
+$$
+\text{WER} = \frac{S_w + D_w + I_w}{N_w}, \qquad
+\text{CER} = \frac{S_c + D_c + I_c}{N_c}
+$$
+
+- WER/CER có thể **`> 1.0`** khi mô hình bị ảo giác lặp từ (insertions lớn).
+- Luôn chạy cùng 1 hàm normalization trên cả `ref` lẫn `hyp` trước khi chấm điểm.
+
+## 4. Hợp đồng dữ liệu Pydantic v2 (`UtteranceRecord`)
+
+- Ràng buộc cứng:
+  - `channels == 1` (chặn stereo lọt qua)
+  - `sample_rate in [8000, 96000]`
+  - `region in {"north", "central", "south"}`
+  - `transcript` / `transcript_norm` không được rỗng hoặc chỉ khoảng trắng
+  - `pcm_sha256` đủ 64 ký tự hex
+- Bản ghi lỗi được đẩy vào **DLQ** kèm lý do cụ thể.
+
+## 5. Tại sao Random Split phá hỏng Benchmark Speech?
+
+- Nếu cùng 1 speaker nằm cả ở `train` lẫn `test`:
+  - Mô hình học thuộc **âm sắc và micro quen thuộc**.
+  - Điểm Test WER = **3%**, nhưng khách hàng mới gọi đến WER = **28%**!
+
+## 6. Greedy Duration-Balanced Speaker-Disjoint Split
+
+1. Gom utterances theo `speaker_id`.
+2. Sắp xếp speaker theo tổng thời lượng giảm dần (deterministic).
+3. Gán nguyên cụm speaker vào split còn thiếu thời lượng nhiều nhất so với `(0.70, 0.15, 0.15)`.
+4. Bắt buộc chạy **`assert_no_speaker_leakage(splits)`** trong CI!
+
+## 7. Đọc chi tiết & thực hành
+
+- [Module 05 — Vietnamese TN & WER/CER](../docs/05-text-norm-wer-cer.qmd)
+- [Module 06 — Schema & Speaker-Disjoint Splits](../docs/06-schemas-speaker-splits.qmd)
+- Chạy: `uv run python labs/lab05_vietnamese_tn_and_alignment.py`

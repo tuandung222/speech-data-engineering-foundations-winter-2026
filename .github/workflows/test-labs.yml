@@ -1,0 +1,47 @@
+name: Test Labs and Pipeline
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-labs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install libsndfile1 system library
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsndfile1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run pytest suite
+        env:
+          MPLBACKEND: Agg
+        run: uv run pytest -v
+
+      - name: Execute standalone lab scripts
+        run: |
+          uv run python labs/lab01_audio_formats_sharding.py
+          uv run python labs/lab04_asr_vs_tts_curation.py
+          uv run python labs/lab05_vietnamese_tn_and_alignment.py
+          uv run python labs/lab06_speaker_disjoint_split.py
+
+      - name: Verify Speech Capstone CLI end-to-end
+        run: |
+          uv run python -m speech_pipeline.capstone \
+            --run-date 2026-12-20 \
+            --output-dir artifacts/ci-capstone \
+            --report-md artifacts/ci-capstone/report.qmd \
+            --force

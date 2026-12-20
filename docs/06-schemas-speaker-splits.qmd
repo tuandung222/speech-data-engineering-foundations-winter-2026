@@ -1,0 +1,195 @@
+---
+title: "Module 06 — Schema Contract & Speaker-Disjoint Splits"
+subtitle: "Hợp đồng dữ liệu Pydantic v2, mẫu DLQ và chia train/val/test không rò rỉ giọng người nói"
+---
+
+::: {.callout-note}
+## Mục tiêu bài học
+- Khai báo **Data Contract** chặt chẽ cho từng utterance ASR/TTS bằng **Pydantic v2** (`UtteranceRecord`).
+- Áp dụng mẫu **Quarantine / Dead-Letter Queue (DLQ)** tách riêng bản ghi lỗi metadata (stereo sót lại, `duration_sec <= 0`, vùng miền lạ, hash sai).
+- Hiểu vì sao chia ngẫu nhiên theo utterance gây **speaker leakage** nghiêm trọng và cài đặt thuật toán **greedy duration-balanced speaker-disjoint split** kèm kiểm chứng tự động `assert_no_speaker_leakage()`.
+:::
+
+## 1. Tình huống thực tế: WER 3% trên tập Test, nhưng ra thực tế vọt lên 28%!
+
+Một nhóm công bố mô hình nhận dạng giọng nói nội bộ đạt **WER 3.2%** trên tập `test` — kết quả quá ấn tượng. Nhưng khi triển khai cho khách hàng mới gọi đến, WER nhảy vọt lên **28%**.
+
+Truy vết nguyên nhân trong code chia dữ liệu: họ gọi `train_test_split(manifest, test_size=0.15)` **ngẫu nhiên theo từng câu nói (`utterance_id`)**. Vì 80% người nói đều có câu xuất hiện đồng thời trong cả `train` lẫn `test`, mô hình chỉ cần "nhớ mặt giọng" và điều kiện micro quen thuộc của người đó thay vì tổng quát hóa sang giọng người mới!
+
+## 2. Bản chất kỹ thuật: Random Split vs Speaker-Disjoint Split
+
+```{mermaid}
+flowchart LR
+    subgraph Bad["Random Split (SAI — Speaker Leakage)"]
+        B1["spk_01 (câu 1–4)"] --> BTr["train"]
+        B2["spk_01 (câu 5)"] --> BTe["test (LỘ GIỌNG!)"]
+    end
+    subgraph Good["Speaker-Disjoint Split (ĐÚNG)"]
+        G1["Toàn bộ spk_01, spk_02, ..."] --> GTr["train"]
+        G2["Toàn bộ spk_07"] --> GVa["val"]
+        G3["Toàn bộ spk_08"] --> GTe["test (0% giao speaker!)"]
+    end
+```
+
+### Thuật toán Greedy Duration-Balanced Speaker Assignment
+
+Vì mỗi người nói có tổng thời lượng ghi âm khác nhau, nếu chia đều *số lượng speaker* thì tổng số giờ giữa `train/val/test` có thể bị lệch rất mạnh. Thuật toán trong `speaker_disjoint_split()` thực hiện:
+
+1. Gom toàn bộ utterances theo `speaker_id`.
+2. Sắp xếp speaker theo tổng thời lượng giảm dần (`-sum(duration_sec), speaker_id` — deterministic).
+3. Lần lượt gán **nguyên cả cụm speaker** vào split đang còn thiếu thời lượng nhiều nhất so với mục tiêu `(0.70, 0.15, 0.15)`.
+4. Gọi `assert_no_speaker_leakage(splits)` để **bắt buộc ném `ValueError`** nếu có bất kỳ giao điểm nào giữa `train`, `val` và `test`.
+
+## 3. Thực hành từng bước với Pydantic v2 & Speaker-Disjoint Split
+
+### 3.1 Kiểm thử Data Contract `UtteranceRecord` trước các lỗi thường gặp
+
+```{python}
+from speech_pipeline.schemas_splits import validate_utterance_records
+
+sample_candidates = [
+    {
+        "utterance_id": "utt_ok",
+        "audio_path": "audio/utt_001.flac",
+        "speaker_id": "spk_01",
+        "region": "north",
+        "sample_rate": 24000,
+        "channels": 1,
+        "duration_sec": 3.2,
+        "transcript": "Xin chào.",
+        "transcript_norm": "Xin chào.",
+        "snr_db": 28.5,
+        "bandwidth_hz": 8100.0,
+        "pcm_sha256": "a" * 64,
+    },
+    {
+        "utterance_id": "utt_stereo_bad",
+        "audio_path": "audio/utt_stereo.flac",
+        "speaker_id": "spk_02",
+        "region": "south",
+        "sample_rate": 44100,
+        "channels": 2,  # Sai! Phải downmix mono trước
+        "duration_sec": 2.4,
+        "transcript": "Bản ghi stereo.",
+        "transcript_norm": "Bản ghi stereo.",
+        "snr_db": 25.0,
+        "bandwidth_hz": 9000.0,
+        "pcm_sha256": "b" * 64,
+    },
+    {
+        "utterance_id": "utt_bad_region",
+        "audio_path": "audio/utt_003.flac",
+        "speaker_id": "spk_03",
+        "region": "unknown_zone",  # Không thuộc {north, central, south}
+        "sample_rate": 16000,
+        "channels": 1,
+        "duration_sec": 2.1,
+        "transcript": "Mẫu lỗi vùng miền",
+        "transcript_norm": "mẫu lỗi vùng miền",
+        "snr_db": 15.0,
+        "bandwidth_hz": 5500.0,
+        "pcm_sha256": "c" * 64,
+    },
+    {
+        "utterance_id": "utt_blank_text",
+        "audio_path": "audio/utt_004.flac",
+        "speaker_id": "spk_04",
+        "region": "central",
+        "sample_rate": 16000,
+        "channels": 1,
+        "duration_sec": 2.0,
+        "transcript": "   ",
+        "transcript_norm": "   ",
+        "snr_db": 18.0,
+        "bandwidth_hz": 6200.0,
+        "pcm_sha256": "d" * 64,
+    },
+]
+
+valid, rejected = validate_utterance_records(sample_candidates)
+print(f"Hợp lệ: {len(valid)} | Đưa vào DLQ: {len(rejected)}")
+for bad in rejected:
+    print(f"  - {bad['utterance_id']:<16}: {bad['errors']}")
+```
+
+### 3.2 Chạy Speaker-Disjoint Split & Trực quan hóa Thời lượng / Vùng miền
+
+```{python}
+import json
+
+import matplotlib.pyplot as plt
+
+from speech_pipeline.acoustic_qa import ASR_PROFILE, curate_speech_corpus
+from speech_pipeline.paths import get_sample_data_dir
+from speech_pipeline.schemas_splits import assert_no_speaker_leakage, speaker_disjoint_split
+
+data_dir = get_sample_data_dir()
+raw = [
+    json.loads(line)
+    for line in (data_dir / "raw_manifest.jsonl").read_text(encoding="utf-8").splitlines()
+    if line.strip()
+]
+asr_kept, _ = curate_speech_corpus(raw, data_dir, ASR_PROFILE)
+splits = speaker_disjoint_split(asr_kept, ratios=(0.70, 0.15, 0.15))
+
+# Kiểm chứng giao điểm speaker = RỖNG
+assert_no_speaker_leakage(splits)
+print("=== KẾT QUẢ SPEAKER-DISJOINT SPLIT (0% LEAKAGE) ===")
+for name, rows in splits.items():
+    spks = sorted({r["speaker_id"] for r in rows})
+    dur = sum(float(r["duration_sec"]) for r in rows)
+    print(f"  {name:<5} | utts={len(rows):>2} | dur={dur:>6.2f}s | speakers={spks}")
+
+split_names = list(splits.keys())
+split_durs = [sum(float(r["duration_sec"]) for r in splits[s]) for s in split_names]
+split_spks = [len({r["speaker_id"] for r in splits[s]}) for s in split_names]
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.0, 3.8))
+bars1 = ax1.bar(split_names, split_durs, color=["#0d6efd", "#fd7e14", "#198754"])
+ax1.set_title("Tổng thời lượng theo tập (giây)")
+ax1.set_ylabel("Seconds (s)")
+ax1.bar_label(bars1, fmt="%.1fs", padding=3, fontsize=9)
+ax1.set_ylim(0, max(split_durs) * 1.18)
+
+bars2 = ax2.bar(split_names, split_spks, color=["#0d6efd", "#fd7e14", "#198754"])
+ax2.set_title("Số lượng Speaker độc lập trong mỗi tập")
+ax2.set_ylabel("Speakers")
+ax2.bar_label(bars2, padding=3, fontsize=9)
+ax2.set_ylim(0, max(split_spks) * 1.25)
+
+plt.tight_layout()
+plt.show()
+```
+
+### 3.3 Demo `assert_no_speaker_leakage` bắt lỗi rò rỉ ngay lập tức
+
+```{python}
+leaked_splits = {
+    "train": [asr_kept[0]],
+    "val": [],
+    "test": [asr_kept[0]],
+}
+try:
+    assert_no_speaker_leakage(leaked_splits)
+except ValueError as err:
+    print("Đã chặn rò rỉ speaker thành công:", err)
+```
+
+::: {.callout-warning}
+## Cạm bẫy & Anti-patterns trên Production
+- **Quên kiểm tra rò rỉ transcript / prompt (ngoài rò rỉ speaker):** Đối với bài toán TTS/ASR đọc sách, nếu cùng một câu mẫu xuất hiện ở cả `train` và `test` (dù khác người nói!), mô hình ngôn ngữ nội bộ vẫn có thể "đoán trước" câu đó. Nên kiểm tra giao điểm với `eval_prompts.jsonl` song song.
+- **Một speaker duy nhất (Single-speaker TTS):** Với bài toán giọng đọc đơn (chỉ 1 diễn viên), ta không thể tách theo `speaker_id` — lúc đó hãy tách theo **chương sách / phiên thu âm (session/book-disjoint split)** để tránh rò rỉ điều kiện micro và nội dung.
+- **Thay đổi seed chia tập giữa các lần chạy:** Luôn sắp xếp deterministic trước khi chia và lưu cột `split` cố định trong manifest/catalog đã gắn SHA-256.
+:::
+
+## 4. Bài tập thực hành phân tầng
+
+1. **Cơ bản:** Chạy `uv run python labs/lab06_speaker_disjoint_split.py` và kiểm tra danh sách speaker trong `train`, `val`, `test`.
+2. **Trung bình:** Kiểm chứng thêm hàm phát hiện giao điểm transcript giữa tập `train` và `data/sample/eval_prompts.jsonl` (so sánh sau `normalize_vietnamese_for_asr`).
+3. **Nâng cao:** Thử sửa `speaker_disjoint_split` để tối ưu **cả cân bằng thời lượng lẫn cân bằng vùng miền** (`north/central/south`) trên tập `test`. Kiểm chứng bằng `uv run pytest tests/test_text_norm_and_splits.py`.
+
+## 5. Tóm tắt nhanh (Key Takeaways)
+
+- **Pydantic v2 `UtteranceRecord`** chặn đứng file stereo, text rỗng hoặc vùng miền sai ngay trước khi đóng shard training.
+- **Speaker-disjoint split** là yêu cầu bắt buộc để đánh giá khách quan khả năng tổng quát hóa của mô hình ASR & multi-speaker TTS.
+- Luôn viết assert kiểm tra **`assert_no_speaker_leakage(splits)`** chạy tự động trong CI!

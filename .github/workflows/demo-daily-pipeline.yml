@@ -1,0 +1,59 @@
+name: Demo Daily Speech Pipeline
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      run_date:
+        description: "Logical run date (YYYY-MM-DD)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  daily-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install libsndfile1 system library
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsndfile1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Resolve run date
+        id: meta
+        run: |
+          RUN_DATE="${{ inputs.run_date }}"
+          if [ -z "$RUN_DATE" ]; then
+            RUN_DATE="$(date -u +%Y-%m-%d)"
+          fi
+          echo "run_date=$RUN_DATE" >> "$GITHUB_OUTPUT"
+
+      - name: Run daily Speech Capstone pipeline
+        run: |
+          uv run python -m speech_pipeline.capstone \
+            --run-date "${{ steps.meta.outputs.run_date }}" \
+            --output-dir artifacts/daily \
+            --report-md artifacts/daily/daily-quality-report.qmd \
+            --force
+
+      - name: Publish report to job summary
+        run: cat artifacts/daily/daily-quality-report.qmd >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload daily pipeline artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-speech-capstone-${{ steps.meta.outputs.run_date }}
+          path: artifacts/daily
+          retention-days: 14

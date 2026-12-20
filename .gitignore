@@ -1,0 +1,31 @@
+# Python & virtual environments
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+dist/
+build/
+*.egg-info/
+
+# Testing & linting caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Quarto build outputs
+_site/
+.quarto/
+*_cache/
+*_files/
+
+# Pipeline runtime artifacts & DuckDB files
+artifacts/
+*.duckdb
+*.duckdb.wal
+
+# OS & editor files
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,83 @@
+---
+title: "Speech Data Engineering thực chiến cho ASR & TTS"
+subtitle: "Từ file âm thanh thô hỗn tạp đến dataset phòng thu sạch, không rò rỉ speaker và CI/CD trên GitHub Actions"
+---
+
+::: {.callout-note}
+## Triết lý khóa học
+Khác với dữ liệu văn bản thuần (text), dữ liệu tiếng nói (**Speech**) mang thêm chiều vật lý: **tần số lấy mẫu (sample rate), băng thông hiệu dụng, clipping, tiếng ồn nền, khoảng lặng, độ lệch căn chỉnh audio–text và rò rỉ giọng người nói (speaker leakage)**. Khóa học này trang bị nền tảng **Speech Data Engineering** thực chiến cho cả **ASR** lẫn **TTS**, chạy thuần CPU và tự động kiểm thử bằng GitHub Actions.
+:::
+
+## 1. Vì sao không thể dùng nguyên pipeline Text/LLM cho Speech?
+
+Nếu chỉ mang tư duy xử lý văn bản áp sang âm thanh, bạn sẽ vấp ngay 5 lỗi kinh điển:
+
+1. **Nghẽn I/O do hàng trăm nghìn file `.wav` nhỏ:** Đọc lẻ tẻ từ S3/NFS làm GPU ngồi chờ I/O 70% thời gian -> cần **FLAC + WebDataset `.tar` shards**.
+2. **Sập bẫy "fake 24 kHz":** File upsample từ tổng đài 8 kHz mang header 24 kHz nhưng mất sạch tần số trên 3.6 kHz -> cần đo **effective bandwidth**.
+3. **Lệch tiêu chuẩn giữa ASR và TTS:** ASR *ưa* dữ liệu đa dạng và hơi ồn để tăng độ bền (robustness); TTS *bắt buộc* dữ liệu sạch phòng thu (SNR > 20 dB, không clipping, giữ dấu câu ngắt nhịp).
+4. **Rò rỉ người nói (`speaker leakage`):** Chia ngẫu nhiên `train/val/test` theo utterance khiến giọng của cùng một người nằm cả ở `train` lẫn `test`, làm điểm WER/CER đẹp ảo!
+5. **Đốt GPU cho toàn số 0 (`padding waste`):** Ghép ngẫu nhiên 1 clip 0.8s cùng 1 clip 14s vào chung batch khiến > 60% tính toán bị phí cho padding.
+
+## 2. ASR vs TTS: Hai yêu cầu dữ liệu trái ngược nhau
+
+| Tiêu chí dữ liệu | ASR (Nhận dạng tiếng nói) | TTS (Tổng hợp giọng nói) |
+| --- | --- | --- |
+| **Tần số lấy mẫu** | 16 kHz (đôi khi 8 kHz cho tổng đài) | **22.05 – 48 kHz** (băng thông rộng) |
+| **Nhiễu nền (SNR)** | Khoan dung (SNR ≥ 8–12 dB, cần đa dạng môi trường) | **Rất khắt khe** (SNR ≥ 20 dB, studio/gần phòng thu) |
+| **Clipping & méo đỉnh** | Chịu được mức nhỏ nếu mục tiêu là robustness | **Gần như bằng 0** (`< 0.5%`), méo đỉnh làm giọng rè |
+| **Dấu câu trong transcript** | Thường **xóa dấu câu**, lowercase (cho CTC/CER) | **Bắt buộc giữ dấu câu** (`,`, `.`, `?`, `!`) để học ngắt nhịp/ngữ điệu |
+| **Khoảng lặng đầu/cuối** | Cần đa dạng nhẹ, cắt khoảng lặng dài bất thường | **Cắt gọn đều** (`~100–150 ms` padding) để tránh học ngập ngừng |
+| **Định danh người nói** | Cần speaker-disjoint split để đánh giá khách quan | Cần speaker ID chuẩn xác & cân bằng thời lượng mỗi giọng |
+
+## 3. Kiến trúc hệ thống Local-First (ASR + TTS Dual-Track)
+
+```{mermaid}
+flowchart LR
+    Raw["Raw Audio (FLAC/WAV)<br/>+ raw_manifest.jsonl"] --> Fmt["Module 01: Codecs<br/>FLAC, OGG, WebDataset Tar"]
+    Raw --> SQL["Module 02: DuckDB SQL<br/>Speaker Share & CPS Outliers"]
+    Raw --> Sig["Module 03: Signal Prep<br/>Mono, Resample Poly, Energy VAD"]
+    Sig --> QA["Module 04: Acoustic QA<br/>SNR, Clipping, Bandwidth, PCM Hash"]
+    QA -->|"Lenient Profile"| ASR["ASR Track<br/>+ Text Norm (no punct)"]
+    QA -->|"Strict Studio Profile"| TTS["TTS Track<br/>+ Text Norm (keep punct)"]
+    TTS --> Split["Module 06: Pydantic v2<br/>Speaker-Disjoint Split"]
+    Split --> Buck["Module 07: Duration Bucketing<br/>& DuckDB Catalog Sync"]
+    ASR --> Caps["Module 08: Capstone DAG<br/>GitHub Actions & Pages Report"]
+    Buck --> Caps
+```
+
+## 4. Lộ trình 8 Module (~18 giờ học & thực hành)
+
+| Chặng | Module | Trọng tâm | Thời lượng |
+| --- | --- | --- | --- |
+| **Chặng 1: Lưu trữ & Khám phá** | [01 — Audio Formats & Sharding](docs/01-audio-formats-sharding.qmd) | WAV/FLAC/OGG, WebDataset `.tar` shards, Parquet binary FLAC | ~2.0 giờ |
+| | [02 — SQL Analytics trên Speech Manifest](docs/02-manifest-duckdb-sql.qmd) | DuckDB tính duration share, histogram độ dài, CPS alignment outliers | ~2.0 giờ |
+| | [03 — Chuẩn hóa tín hiệu & VAD](docs/03-signal-prep-vad.qmd) | Stereo->Mono, `resample_poly`, dBFS, Energy VAD & silence trimming | ~2.5 giờ |
+| **Chặng 2: Chất lượng dữ liệu** | [04 — Acoustic QA & Audio Dedup](docs/04-acoustic-qa-dedup.qmd) | Clipping, SNR, effective bandwidth ("fake 24 kHz"), PCM SHA-256 | ~3.0 giờ |
+| | [05 — Vietnamese TN & WER/CER](docs/05-text-norm-wer-cer.qmd) | Unicode NFC vs NFD, tách nhánh TTS/ASR, Levenshtein WER/CER | ~2.5 giờ |
+| **Chặng 3: Production** | [06 — Schema & Speaker-Disjoint Split](docs/06-schemas-speaker-splits.qmd) | Pydantic v2, DLQ, chia `train/val/test` không rò rỉ speaker | ~2.0 giờ |
+| | [07 — Bucketing & Catalog Sync](docs/07-bucketing-catalog-sync.qmd) | Mô phỏng giảm padding waste, DuckDB ACID incremental sync | ~2.0 giờ |
+| **Chặng 4: Tích hợp** | [08 — Dual-Track Capstone & CI/CD](docs/08-capstone-speech-e2e.qmd) | DAG ASR + TTS, WebDataset shards, 4 GitHub Actions workflows | ~2.0 giờ |
+
+## 5. Bộ dữ liệu mẫu tích hợp sẵn (< 2 MB)
+
+Hàm `speech_pipeline.sample_data.generate_sample_data()` tạo deterministic (`seed=42`) **48 file âm thanh tổng hợp giống speech** mô phỏng đầy đủ các tình huống lỗi ngoài thực tế:
+
+- 24 clip **clean studio 24 kHz** (8 speakers, 3 vùng miền `north/central/south`)
+- 8 clip **ASR noisy 16 kHz** (SNR ~10–15 dB)
+- 3 clip **"fake 24 kHz"** (bản gốc 8 kHz low-pass < 3.6 kHz rồi upsample lên 24 kHz)
+- 3 clip **clipped** (méo đỉnh do overdrive gain)
+- 2 clip **near-silent** (micro tắt/nhiễu nền thấp)
+- 2 outlier **duration/channels** (1 clip 0.3s quá ngắn, 1 clip stereo 44.1 kHz)
+- 3 clip **exact audio duplicate** (trùng nội dung PCM)
+- 3 clip **misaligned transcript** (quá nhanh, quá chậm `"ờ"`, và 1 câu **Unicode NFD**)
+
+## 6. Bắt đầu nhanh
+
+```bash
+uv sync
+make generate-data
+make labs
+make test
+make capstone
+QUARTO_PYTHON=.venv/bin/python quarto preview
+```

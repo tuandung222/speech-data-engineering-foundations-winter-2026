@@ -1,0 +1,63 @@
+---
+title: "Module 03 & 04 — Signal Prep, VAD & Acoustic QA"
+subtitle: "Polyphase Resampling, dBFS, Energy VAD, phát hiện Fake 24 kHz & PCM SHA-256"
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    incremental: true
+    transition: fade
+---
+
+## 1. Chuẩn hóa tín hiệu chuẩn công nghiệp
+
+```{mermaid}
+flowchart LR
+    S["Stereo 44.1 kHz"] --> M["Mono downmix"] --> R["resample_poly<br/>(anti-aliasing)"] --> N["Peak Normalize<br/>-1.0 dBFS"] --> V["VAD Trim<br/>pad=120 ms"]
+```
+
+- Tuyệt đối không giảm mẫu bằng `audio[::2]` (gây méo gập phổ / aliasing!).
+- Giữ headroom `-1.0 dBFS` ($\approx 0.891$) để tránh vỡ đỉnh khi mã hóa lại.
+
+## 2. Thang logarit dBFS & Energy VAD
+
+$$
+L_{\text{dBFS}} = 20 \log_{10}\!\big(\max(\text{RMS}, 10^{-9})\big)
+$$
+
+- Khung phân tích chuẩn: `frame_ms = 25`, `hop_ms = 10`.
+- Bắt buộc thêm vùng đệm **`pad_ms = 100–150 ms`** để không cắt mất phụ âm bật hơi yếu (`/p/`, `/t/`, `/k/`, `/s/`).
+- Production có ồn nền mạnh -> nâng cấp lên **Silero VAD (ONNX)**.
+
+## 3. Cái bẫy khét tiếng: "Fake 24 kHz"
+
+- Header `sf.info()` ghi **24,000 Hz**!
+- Nhưng thực tế là file điện thoại **8 kHz** bị cắt sạch tần số trên `3.5 kHz` rồi upsample lại!
+- **Cách bắt quả tang:** Tính phổ công suất FFT $|X(f)|^2$, tìm tần số **$f_{95}$** (dưới đó chứa 95% năng lượng):
+  - Studio 24 kHz thật: $f_{95} \approx 6\text{–}9\text{ kHz}$.
+  - Fake 24 kHz: $f_{95} < 3.6\text{ kHz}$!
+
+## 4. Ước lượng SNR không cần tham chiếu
+
+$$
+\widehat{\text{SNR}}_{\text{dB}} = 10 \log_{10}\!\left(\frac{E_{90}}{\max(E_{10}, 10^{-12})}\right)
+$$
+
+- Dùng khung mạnh (phân vị 90) chia khung nền (phân vị 10).
+- Kết hợp thêm **DNSMOS / NISQA / WV-MOS** trên production khi clip không có khoảng lặng nền.
+
+## 5. Exact Audio Deduplication bằng PCM SHA-256
+
+- Băm **file bytes** bỏ sót trường hợp cùng âm thanh nhưng khác container (`.wav` vs `.flac`).
+- Băm **mẫu PCM `int16` mono đã giải mã** phát hiện trùng lặp âm thanh chính xác 100%!
+
+## 6. Hai Profile độc lập: `ASR_PROFILE` vs `TTS_PROFILE`
+
+- **`ASR_PROFILE`:** giữ lại thêm clip `asr_noisy` 16 kHz -> tăng độ bền với nhiễu ngoài thực địa.
+- **`TTS_PROFILE`:** loại bỏ `asr_noisy`, `fake_24k`, `clipped`, `near_silent`, `stereo` -> giữ đúng tập phòng thu sạch.
+
+## 7. Đọc chi tiết & thực hành
+
+- [Module 03 — Signal Prep & VAD](../docs/03-signal-prep-vad.qmd)
+- [Module 04 — Acoustic QA & Audio Dedup](../docs/04-acoustic-qa-dedup.qmd)
+- Chạy: `uv run python labs/lab04_asr_vs_tts_curation.py`

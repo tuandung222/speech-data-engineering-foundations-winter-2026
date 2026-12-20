@@ -1,0 +1,179 @@
+---
+title: "Module 05 — Text Normalization tiếng Việt & Đánh giá WER/CER"
+subtitle: "Bẫy Unicode NFD vs NFC, tách 2 nhánh chuẩn hóa cho TTS vs ASR và khoảng cách Levenshtein"
+---
+
+::: {.callout-note}
+## Mục tiêu bài học
+- Hiểu vì sao **Unicode NFD vs NFC** là "kẻ phá hoại thầm lặng" trên dữ liệu tiếng Việt (mắt nhìn giống hệt nhau nhưng CER tăng vọt và tokenizer tách sai!).
+- Thiết kế **2 nhánh Text Normalization (TN) riêng biệt**: **TTS** (mở rộng số/ngày/đơn vị/viết tắt, **giữ dấu câu** cho prosody) và **ASR** (lowercase, **bỏ dấu câu** cho mục tiêu CTC/WER).
+- Tự cài đặt và đối chiếu công thức **Word Error Rate (WER)** và **Character Error Rate (CER)** bằng khoảng cách Levenshtein.
+:::
+
+## 1. Tình huống thực tế: Mô hình đọc đúng 100%, nhưng CER vẫn vọt lên 40%!
+
+Một nhóm đánh giá ASR tiếng Việt nhận báo cáo kỳ lạ: nghe lại đầu ra thấy mô hình dự đoán *đúng từng từ*, nhưng script đánh giá lại chấm `CER = 0.42`! Nguyên nhân nằm ở hai dòng text tưởng như giống hệt nhau:
+
+- **Reference (từ macOS/PDF):** lưu dưới dạng **NFD** (*Normalization Form D — dấu thanh tách thành codepoint riêng*): `"Việt"` = `['V', 'i', 'e', '̂', '̣', 't']` (**6 ký tự**).
+- **Hypothesis (từ mô hình):** lưu dưới dạng **NFC** (*Normalization Form C — tổ hợp sẵn*): `"Việt"` = `['V', 'i', 'ệ', 't']` (**4 ký tự**).
+
+Phép so sánh chuỗi `ref == hyp` trả về **`False`**, còn thuật toán Levenshtein coi mỗi ký tự có dấu là sai hoàn toàn!
+
+## 2. Bản chất kỹ thuật: Hai nhánh TN đối nghịch cho TTS và ASR
+
+```{mermaid}
+flowchart LR
+    Raw["Transcript gốc<br/>(NFD/NFC, '20/12/2026', '95%', 'TP.HCM.')"] --> NFC["1. Unicode NFC<br/>unicodedata.normalize('NFC', text)"]
+    NFC --> Expand["2. Verbalize<br/>Ngày, %, đơn vị, số, viết tắt"]
+    Expand --> TTS["TTS Branch<br/>GIỮ dấu câu (, . ? !)<br/>để học ngắt nhịp / ngữ điệu"]
+    Expand --> ASR["ASR Branch<br/>Lowercase + BỎ dấu câu<br/>cho CTC / đánh giá WER-CER"]
+```
+
+### 2.1 Công thức WER và CER (Levenshtein Edit Distance)
+
+Với $S$ là số phép thay thế (substitution), $D$ là xóa (deletion), $I$ là chèn (insertion) và $N$ là tổng số đơn vị chuẩn trong câu tham chiếu:
+
+$$
+\text{WER} = \frac{S_w + D_w + I_w}{N_w}, \qquad
+\text{CER} = \frac{S_c + D_c + I_c}{N_c}
+$$
+
+- **Lưu ý:** WER và CER hoàn toàn có thể **lớn hơn `1.0` (100%)** nếu mô hình bị ảo giác lặp từ (hallucination insertions $I \gg N$).
+- Với tiếng Việt, các từ ghép có khoảng trắng giữa từng âm tiết nên người ta hay báo cáo **cả WER (tính theo âm tiết/space-delimited token) lẫn CER** để dễ so sánh giữa các công trình.
+
+## 3. Thực hành từng bước với `speech_pipeline.text_norm`
+
+### 3.1 Kiểm chứng trực tiếp bẫy Unicode NFD vs NFC trên dữ liệu mẫu
+
+```{python}
+import json
+import unicodedata
+
+from speech_pipeline.paths import get_sample_data_dir
+from speech_pipeline.text_norm import compute_wer_cer, normalize_unicode_nfc
+
+data_dir = get_sample_data_dir()
+manifest = [
+    json.loads(line)
+    for line in (data_dir / "raw_manifest.jsonl").read_text(encoding="utf-8").splitlines()
+    if line.strip()
+]
+
+nfd_rec = next(r for r in manifest if r["meta_tag"] == "nfd_unicode")
+raw_nfd = nfd_rec["transcript"]
+clean_nfc = normalize_unicode_nfc(raw_nfd)
+
+print("Mã bản ghi NFD       :", nfd_rec["utterance_id"])
+print(f"Độ dài NFD           : {len(raw_nfd)} codepoints | NFC: {len(clean_nfc)} codepoints")
+print("raw_nfd == clean_nfc :", raw_nfd == clean_nfc)
+print("Dạng chuẩn NFC       :", clean_nfc)
+
+# Thử so sánh CER giả định nếu KHÔNG chuẩn hóa NFC trước
+from speech_pipeline.text_norm import _levenshtein
+
+naive_cer = _levenshtein(list(clean_nfc), list(raw_nfd)) / len(clean_nfc)
+safe_metrics = compute_wer_cer(clean_nfc, raw_nfd)
+print(f"\nCER nếu QUÊN normalize NFC : {naive_cer:.4f} ({naive_cer * 100:.1f}% lỗi GIẢ!)")
+print(f"WER/CER khi CÓ normalize   : {safe_metrics}")
+```
+
+### 3.2 So sánh 2 nhánh Text Normalization: TTS vs ASR
+
+```{python}
+from speech_pipeline.text_norm import (
+    normalize_vietnamese_for_asr,
+    normalize_vietnamese_for_tts,
+    vi_number_to_words,
+)
+
+examples = [
+    "Hệ thống nhận dạng tiếng nói hoạt động ổn định vào ngày 20/12/2026.",
+    "Tốc độ lấy mẫu TTS chuẩn là 24kHz, độ chính xác đạt 95% tại TP.HCM!",
+    "Trọng lượng thiết bị di động là 15kg, cắt lặng khoảng 100ms.",
+]
+
+for ex in examples:
+    print("RAW:", ex)
+    print("TTS:", normalize_vietnamese_for_tts(ex))
+    print("ASR:", normalize_vietnamese_for_asr(ex))
+    print()
+
+print("Demo đọc số tiếng Việt đặc biệt (mốt, tư, lăm, lẻ):")
+for num in [0, 11, 15, 21, 24, 25, 105, 2026]:
+    print(f"  {num:>4} -> {vi_number_to_words(num)}")
+```
+
+### 3.3 Tính WER/CER trên các tình huống lỗi thực tế của ASR
+
+```{python}
+cases = [
+    (
+        "Đúng hoàn toàn sau chuẩn hóa ASR",
+        normalize_vietnamese_for_asr("Hôm nay thời tiết tại TP.HCM đạt 95% nắng đẹp."),
+        normalize_vietnamese_for_asr("hôm nay thời tiết tại thành phố hồ chí minh đạt chín mươi lăm phần trăm nắng đẹp"),
+    ),
+    (
+        "Lỗi sai dấu thanh (substitution)",
+        "mô hình nhận dạng tiếng nói tiếng việt",
+        "mô hình nhận dạng tiếng noi tiếng việt",
+    ),
+    (
+        "Lỗi mất từ & thêm từ (D + I)",
+        "hãy kiểm tra lại micro trước khi thu âm",
+        "hãy kiểm tra micro trước khi bắt đầu thu âm",
+    ),
+    (
+        "Ảo giác lặp từ (WER > 1.0)",
+        "xin chào quý khách",
+        "xin chào xin chào xin chào xin chào quý khách",
+    ),
+]
+
+for label, ref, hyp in cases:
+    m = compute_wer_cer(ref, hyp)
+    print(f"- {label:<36} | WER={m['wer']:.4f} | CER={m['cer']:.4f}")
+```
+
+### 3.4 Audit nhanh toàn bộ Manifest để tìm bản ghi chưa chuẩn hóa Unicode NFC
+
+Trước khi đưa bất kỳ file manifest mới nào vào huấn luyện, bạn nên chạy một kiểm tra tự động quét 100% dòng transcript xem có ký tự NFD hay dấu điều khiển ẩn nào không:
+
+```{python}
+nfd_hits = [
+    rec["utterance_id"]
+    for rec in manifest
+    if rec["transcript"] != normalize_unicode_nfc(rec["transcript"])
+]
+print(f"Tổng bản ghi đã quét: {len(manifest)} | Số bản ghi bị NFD: {len(nfd_hits)}")
+print("Danh sách utterance_id cần chuẩn hóa NFC:", nfd_hits)
+
+# Minh họa so sánh trực quan 2 dạng biểu diễn Unicode của chữ 'ệ'
+nfc_char = unicodedata.normalize("NFC", "ệ")
+nfd_chars = unicodedata.normalize("NFD", "ệ")
+print("\nSo sánh codepoint chữ 'ệ':")
+print("  NFC:", [f"U+{ord(c):04X}" for c in nfc_char], f"(len={len(nfc_char)})")
+print("  NFD:", [f"U+{ord(c):04X}" for c in nfd_chars], f"(len={len(nfd_chars)})")
+```
+
+::: {.callout-tip}
+Trong production, bạn có thể biến bước kiểm tra này thành **Data Quality Gate** hoặc tự động ép chuẩn `normalize_unicode_nfc()` ở ngay cổng `ingest` trước khi lưu vào bảng DuckDB hoặc tính `text_sha256`.
+:::
+
+::: {.callout-warning}
+## Cạm bẫy & Anti-patterns trên Production
+- **Chạy `str.lower()` mà quên chuẩn hóa dấu câu cho ASR cũ (CTC):** Bảng ký tự (vocab) của mô hình không có `?`, `,`, `.` nên các ký tự lạ biến thành `<unk>` hoặc bị vứt bỏ không nhất quán.
+- **Xóa dấu câu trước khi train TTS:** Mô hình TTS không học được chỗ nào cần hạ giọng, ngắt hơi hay lên giọng cuối câu hỏi.
+- **Dùng rule đọc số quá đơn giản cho tiếng Việt:** `21` phải đọc `"hai mươi mốt"` (không phải `"hai mươi một"`), `25` là `"hai mươi lăm"` (không phải `"hai mươi năm"`), `105` là `"một trăm lẻ năm"`. Trong production nên dùng thêm thư viện chuyên dụng hoặc từ điển ngoại lệ + review thủ công cho tên riêng/vay mượn.
+:::
+
+## 4. Bài tập thực hành phân tầng
+
+1. **Cơ bản:** Chạy `uv run python labs/lab05_vietnamese_tn_and_alignment.py` để quan sát sự khác biệt giữa NFD/NFC và 2 nhánh TN.
+2. **Trung bình:** Mở `src/speech_pipeline/text_norm.py`, bổ sung thêm ánh xạ viết tắt `"NLP": "en eo pi"` và `"GPU": "gi pi iu"` vào `_ABBREV_MAP` rồi kiểm thử trên câu chứa từ đó.
+3. **Nâng cao:** Viết thêm quy tắc xử lý **số thập phân tiếng Việt** (ví dụ `"3,5%"` hoặc `"3.5kHz"` -> `"ba phẩy năm phần trăm"` / `"ba phẩy năm ki lô héc"`) và thêm unit test vào `tests/test_text_norm_and_splits.py`.
+
+## 5. Tóm tắt nhanh (Key Takeaways)
+
+- **Luôn chuẩn hóa Unicode NFC** ngay đầu mọi pipeline xử lý văn bản tiếng Việt để tránh lỗi ẩn do NFD từ macOS/PDF.
+- **TTS giữ dấu câu, ASR bỏ dấu câu** — hai bài toán không dùng chung một hàm normalization cuối cùng.
+- Báo cáo song song **WER và CER** trên chuỗi đã được chuẩn hóa đồng nhất giữa `ref` và `hyp`.

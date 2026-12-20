@@ -1,0 +1,175 @@
+---
+title: "Module 02 — Phân tích Speech Manifest bằng DuckDB SQL"
+subtitle: "Thời lượng theo người nói, phân phối độ dài clip và phát hiện lệch phụ đề (CPS outliers)"
+---
+
+::: {.callout-note}
+## Mục tiêu bài học
+- Tổ chức **Speech Manifest** (`utterance_id`, `audio_path`, `speaker_id`, `region`, `duration_sec`, `transcript`).
+- Dùng **DuckDB** phân tích trực tiếp manifest JSONL/Parquet mà không cần nạp toàn bộ file audio vào RAM.
+- Viết SQL Window Function tính **tỷ trọng thời lượng theo speaker**, phân nhóm **duration buckets**, và bắt lỗi **căn chỉnh audio–text** qua tốc độ nói **characters per second (CPS)**.
+:::
+
+## 1. Tình huống thực tế: Phát hiện 2 lỗi chí mạng chỉ bằng 10 dòng SQL
+
+Trước khi chạy job huấn luyện ASR/TTS kéo dài nhiều ngày, bạn chỉ có một file `raw_manifest.jsonl`. Nếu bỏ qua bước khám phá manifest bằng SQL, hai lỗi nghiêm trọng sẽ lọt thẳng vào batch đầu tiên:
+
+1. **Mất cân bằng speaker / vùng miền:** 1 giọng đọc chiếm 60% tổng thời lượng khiến mô hình thiên lệch (overfit) mạnh về âm sắc và phương ngữ đó.
+2. **Lỗi căn chỉnh phụ đề (`forced alignment error`):** Một đoạn audio dài 2.0 giây nhưng transcript chứa nguyên đoạn văn 240 ký tự (**120 CPS** — không người bình thường nào nói nhanh thế!), hoặc đoạn audio 4.2 giây nhưng transcript chỉ ghi `"ờ"` (**0.24 CPS**).
+
+## 2. Bản chất kỹ thuật: Manifest-First Workflow & Chỉ số CPS
+
+```{mermaid}
+flowchart LR
+    Audio["data/sample/audio/*.flac"] --> Man["raw_manifest.jsonl"]
+    Man --> Duck["DuckDB SQL Engine"]
+    Duck --> Spk["Speaker Balance<br/>(SUM OVER share_pct)"]
+    Duck --> Dur["Duration Buckets<br/>(<1s, 1-3s, 3-6s, >6s)"]
+    Duck --> CPS["CPS Outlier Detection<br/>(LENGTH(transcript) / duration_sec)"]
+```
+
+Với tiếng Việt tự nhiên (tốc độ nói trung bình khoảng 3–5 âm tiết/giây, mỗi âm tiết khoảng 3–5 ký tự kể cả dấu cách), **tốc độ ký tự trên giây (CPS)** bình thường rơi quanh **`8 – 24 chars/sec`**:
+
+$$
+\text{CPS} = \frac{\text{len}(\text{transcript})}{\text{duration\_sec}}
+$$
+
+- **CPS quá cao (`> 28`):** khả năng cao transcript bị ghép thừa dòng sau hoặc audio bị cắt cụt!
+- **CPS quá thấp (`< 5`):** khả năng cao audio có khoảng lặng quá dài, chứa nhạc nền/nhiễu, hoặc thiếu chữ trong transcript!
+
+## 3. Thực hành từng bước với DuckDB SQL
+
+### 3.1 Phân tích tỷ trọng thời lượng theo Speaker & Vùng miền
+
+```{python}
+from speech_pipeline.manifest_analytics import (
+    compute_duration_buckets,
+    detect_speaking_rate_outliers,
+    summarize_by_speaker,
+)
+from speech_pipeline.paths import get_sample_data_dir
+
+manifest_path = get_sample_data_dir() / "raw_manifest.jsonl"
+spk_rows = summarize_by_speaker(manifest_path)
+
+print("=== PHÂN BỐ THỜI LƯỢNG THEO SPEAKER ===")
+for r in spk_rows:
+    print(
+        f"  {r['speaker_id']} ({r['region']:<7}) | utts={r['utterances']:>2} | "
+        f"total={r['total_sec']:>5.2f}s ({r['share_pct']:>5.2f}%) | "
+        f"avg_dur={r['avg_dur_sec']:>4.2f}s | avg_cps={r['avg_cps']:>5.2f}"
+    )
+```
+
+### 3.2 Trực quan hóa Thời lượng theo Speaker & Phân phối CPS
+
+```{python}
+import json
+
+import matplotlib.pyplot as plt
+
+raw_rows = [
+    json.loads(line)
+    for line in manifest_path.read_text(encoding="utf-8").splitlines()
+    if line.strip()
+]
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.0))
+
+spks = [r["speaker_id"] for r in spk_rows]
+totals = [r["total_sec"] for r in spk_rows]
+bars = ax1.bar(spks, totals, color="#0d6efd")
+ax1.set_title("Tổng thời lượng ghi âm theo Speaker (giây)")
+ax1.set_ylabel("Thời lượng (s)")
+ax1.bar_label(bars, fmt="%.1fs", padding=3, fontsize=8)
+ax1.set_ylim(0, max(totals) * 1.18)
+
+# Scatter: Duration vs Transcript Length (highlights misalignment outliers)
+normal_d, normal_c = [], []
+out_d, out_c = [], []
+for r in raw_rows:
+    d = float(r["duration_sec"])
+    c = len(r["transcript"])
+    cps = c / max(d, 1e-6)
+    if cps < 5.0 or cps > 28.0:
+        out_d.append(d)
+        out_c.append(c)
+    else:
+        normal_d.append(d)
+        normal_c.append(c)
+
+ax2.scatter(normal_d, normal_c, alpha=0.75, label="Bình thường (5–28 CPS)", color="#198754")
+ax2.scatter(out_d, out_c, alpha=0.95, marker="x", s=70, label="Nghi lệch alignment", color="#dc3545")
+ax2.set_title("Duration vs Transcript Length (phát hiện outlier)")
+ax2.set_xlabel("Duration (s)")
+ax2.set_ylabel("Số ký tự transcript")
+ax2.legend(fontsize=8.5)
+ax2.grid(alpha=0.25)
+
+plt.tight_layout()
+plt.show()
+```
+
+### 3.3 Phân nhóm độ dài (Duration Buckets) & Bắt lỗi CPS Outliers
+
+```{python}
+print("=== PHÂN PHỐI DURATION BUCKETS ===")
+for b in compute_duration_buckets(manifest_path):
+    print(f"  {b['bucket']:<10} | utts={b['utterances']:>2} | total={b['total_sec']:>6.2f}s")
+
+print("\n=== CÁC CẶP AUDIO–TEXT NGHI LỆCH ALIGNMENT (CPS < 5 hoặc > 28) ===")
+for o in detect_speaking_rate_outliers(manifest_path, min_cps=5.0, max_cps=28.0):
+    print(
+        f"  {o['utterance_id']} ({o['meta_tag']:<15}) | dur={o['duration_sec']:>4.2f}s | "
+        f"chars={o['char_len']:>3} | CPS={o['chars_per_sec']:>6.2f}"
+    )
+```
+
+### 3.4 Phát hiện mất cân bằng theo Nguồn thu thập (`source`) bằng SQL trực tiếp
+
+```{python}
+import duckdb
+
+escaped = str(manifest_path).replace("'", "''")
+with duckdb.connect(":memory:") as conn:
+    src_summary = conn.execute(
+        f"""
+        SELECT
+            source,
+            COUNT(*) AS clips,
+            ROUND(SUM(duration_sec), 2) AS total_sec,
+            MIN(sample_rate) AS min_sr,
+            MAX(sample_rate) AS max_sr,
+            MAX(channels) AS max_ch
+        FROM read_json_auto('{escaped}')
+        GROUP BY source
+        ORDER BY total_sec DESC
+        """
+    ).fetchall()
+
+print("=== TỔNG QUAN THEO NGUỒN THU THẬP ===")
+for row in src_summary:
+    print(
+        f"  {row[0]:<18} | clips={row[1]:>2} | dur={row[2]:>5.2f}s | "
+        f"sr={row[3]}..{row[4]} Hz | max_ch={row[5]}"
+    )
+```
+
+::: {.callout-warning}
+## Cạm bẫy & Anti-patterns trên Production
+- **Dùng `LENGTH(transcript)` trên chuỗi chưa chuẩn hóa Unicode NFD:** Ở dạng NFD, chữ `"ệ"` tách thành 3 ký tự riêng (`e` + dấu mũ + dấu nặng), khiến phép đếm ký tự phình giả tạo và kéo lệch CPS! Hãy xem cách xử lý triệt để ở **Module 05**.
+- **Quên kiểm tra cột `channels` và `sample_rate` ở tầng manifest:** Trộn lẫn stereo 44.1 kHz với mono 16 kHz trong cùng thư mục huấn luyện gây lỗi shape tensor hoặc méo cao độ (*pitch shift*) âm thầm.
+- **Lọc CPS quá chặt cho dữ liệu có nhiều chữ số:** Chuỗi `"2026"` chỉ có 4 ký tự nhưng đọc thành `"hai nghìn không trăm hai mươi sáu"` (33 ký tự)! Nên tính CPS **sau khi đã Text Normalization**.
+:::
+
+## 4. Bài tập thực hành phân tầng
+
+1. **Cơ bản:** Chạy truy vấn mục 3.4 nhưng bổ sung thêm `ROUND(AVG(duration_sec), 2) AS avg_dur` để tìm nguồn có độ dài clip ngắn nhất.
+2. **Trung bình:** Dùng DuckDB viết truy vấn kiểm tra tỷ lệ phần trăm số clip theo từng vùng miền (`north`, `central`, `south`).
+3. **Nâng cao:** Mở `src/speech_pipeline/manifest_analytics.py`, bổ sung hàm `find_speaker_imbalance_warnings(manifest_path, max_share_pct=20.0)` trả về danh sách các speaker chiếm tỷ trọng quá lớn. Kiểm chứng bằng `uv run pytest tests/test_audio_formats_and_analytics.py`.
+
+## 5. Tóm tắt nhanh (Key Takeaways)
+
+- **Manifest-first SQL** bằng DuckDB giúp phát hiện nhanh mất cân bằng speaker, lệch định dạng và lỗi căn chỉnh phụ đề chỉ trong vài mili-giây mà không cần mở file audio.
+- Chỉ số **CPS (`chars/sec`)** là bộ lọc heuristic cực kỳ hiệu quả để bắt sớm cặp audio–text bị ghép sai.
+- Nên đo CPS **sau khi chuẩn hóa Unicode NFC và mở rộng số/từ viết tắt**.

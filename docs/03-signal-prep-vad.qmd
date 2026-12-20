@@ -1,0 +1,179 @@
+---
+title: "Module 03 — Chuẩn hóa tín hiệu âm thanh & Energy VAD"
+subtitle: "Stereo-to-Mono, Polyphase FIR Resampling, Peak Normalization (dBFS) và cắt khoảng lặng bằng VAD"
+---
+
+::: {.callout-note}
+## Mục tiêu bài học
+- Chuẩn hóa mọi nguồn audio không đồng nhất (stereo 44.1 kHz, biên độ nhỏ/lớn khác nhau) về một định dạng đích thống nhất (mono, `16 kHz` cho ASR hoặc `24 kHz` cho TTS).
+- Hiểu vì sao phải dùng **anti-aliasing polyphase FIR resampling** (`scipy.signal.resample_poly`) thay vì lấy mẫu nhảy cóc (`audio[::2]`).
+- Cài đặt và trực quan hóa **Energy-based Voice Activity Detection (VAD)** theo đơn vị **dBFS**, biết ý nghĩa của `pad_ms` và cắt gọn khoảng lặng đầu/cuối.
+:::
+
+## 1. Tình huống thực tế: Clip bị rè cao tần & khoảng lặng chiếm nửa dataset
+
+Khi gom dữ liệu từ nhiều nguồn (podcast 44.1 kHz stereo, ghi âm phòng thu 24 kHz, micro di động âm lượng nhỏ), hai lỗi tín hiệu xảy ra liên tục:
+
+1. **Aliasing (méo gập phổ):** Một kỹ sư giảm mẫu từ 48 kHz xuống 16 kHz bằng cách viết `audio[::3]`. Mọi tần số trên 8 kHz (như âm *s, x, ch*) bị gập ngược vào vùng giọng nói gây nhiễu kim loại!
+2. **Khoảng lặng thừa:** Nếu clip gốc dài 5 giây nhưng 1.5 giây đầu và cuối toàn sự im lặng, mô hình TTS sẽ học thói quen ngừng nghỉ kéo dài bất thường, còn ASR lãng phí compute cho toàn frame không có chữ.
+
+## 2. Bản chất kỹ thuật: Resampling, dBFS & Energy VAD
+
+```{mermaid}
+flowchart LR
+    In["Raw Audio<br/>(Stereo 44.1 kHz)"] --> Mono["1. Downmix Mono<br/>mean(axis=1)"]
+    Mono --> Res["2. Polyphase FIR Resample<br/>resample_poly(up, down)"]
+    Res --> Norm["3. Peak Normalize<br/>target = -1.0 dBFS"]
+    Norm --> VAD["4. Short-Time RMS (dBFS)<br/>25 ms frame / 10 ms hop"]
+    VAD --> Trim["5. Trim Silence<br/>giữ margin pad_ms = 120 ms"]
+```
+
+### 2.1 Đơn vị dBFS (Decibels relative to Full Scale)
+
+Với tín hiệu số chuẩn hóa trong $[-1.0, 1.0]$, giá trị RMS trên mỗi khung $w$ được đổi sang thang logarit **dBFS**:
+
+$$
+\text{RMS} = \sqrt{\frac{1}{N}\sum_{n=1}^{N} x[n]^2}, \qquad
+L_{\text{dBFS}} = 20 \log_{10}\!\big(\max(\text{RMS}, 10^{-9})\big)
+$$
+
+- `0 dBFS`: mức cực đại không được vượt (vượt sẽ bị clipping!).
+- `-1 dBFS`: biên độ đỉnh an toàn $\approx 0.891$ ($10^{-1/20}$), để dư khoảng hở (headroom) tránh tràn số khi lưu int16 hoặc mã hóa lại.
+- `-35 dBFS` đến `-45 dBFS`: ngưỡng năng lượng thường dùng để tách khoảng lặng ở phòng thu sạch.
+
+### 2.2 Vì sao `pad_ms` bắt buộc có trong VAD trimming?
+
+Nếu cắt sát đúng khung đầu tiên vượt ngưỡng `-35 dBFS`, bạn sẽ **cắt cụt các phụ âm bật hơi yếu** như `/p/`, `/t/`, `/k/` hoặc `/s/`. Cộng thêm vùng đệm `pad_ms = 100–150 ms` ở hai đầu giữ nguyên tự nhiên ngữ âm mà vẫn loại sạch khoảng lặng dài.
+
+## 3. Thực hành từng bước: Standardize Stereo 44.1 kHz & Vẽ Waveform + VAD
+
+### 3.1 Chuẩn hóa clip Stereo 44.1 kHz về Mono 16 kHz (`-1.0 dBFS`)
+
+```{python}
+import json
+
+import numpy as np
+
+from speech_pipeline.paths import get_sample_data_dir
+from speech_pipeline.signal_prep import (
+    compute_frame_rms_db,
+    detect_speech_segments_vad,
+    load_audio,
+    standardize_audio,
+    trim_silence_vad,
+)
+
+data_dir = get_sample_data_dir()
+manifest = [
+    json.loads(line)
+    for line in (data_dir / "raw_manifest.jsonl").read_text(encoding="utf-8").splitlines()
+    if line.strip()
+]
+
+stereo_rec = next(r for r in manifest if r["meta_tag"] == "stereo_44k")
+raw_wav, raw_sr = load_audio(data_dir / stereo_rec["audio_path"])
+print(f"TRƯỚC chuẩn hóa: shape={raw_wav.shape}, sr={raw_sr} Hz, peak={np.max(np.abs(raw_wav)):.3f}")
+
+std_wav, std_sr = standardize_audio(raw_wav, raw_sr, target_sr=16000, peak_dbfs=-1.0)
+print(f"SAU  chuẩn hóa : shape={std_wav.shape}, sr={std_sr} Hz, peak={np.max(np.abs(std_wav)):.3f}")
+```
+
+### 3.2 Chạy Energy VAD & Trim Silence trên một clip Studio 24 kHz
+
+```{python}
+clean_rec = next(r for r in manifest if r["meta_tag"] == "clean_studio")
+clean_wav, clean_sr = load_audio(data_dir / clean_rec["audio_path"])
+
+segments = detect_speech_segments_vad(clean_wav, clean_sr, threshold_db=-35.0, pad_ms=120.0)
+trimmed_wav, trim_stats = trim_silence_vad(clean_wav, clean_sr, threshold_db=-35.0, pad_ms=120.0)
+
+print(f"Clip: {clean_rec['utterance_id']} ({clean_rec['audio_path']})")
+print("Các đoạn tiếng nói phát hiện (start, end sec):", segments)
+print("Thống kê cắt khoảng lặng:", trim_stats)
+```
+
+### 3.3 Trực quan hóa Waveform, Short-Time RMS (dBFS) và Vùng VAD giữ lại
+
+```{python}
+import matplotlib.pyplot as plt
+
+t_wav = np.arange(len(clean_wav)) / float(clean_sr)
+rms_db = compute_frame_rms_db(clean_wav, clean_sr, frame_ms=25.0, hop_ms=10.0)
+t_rms = np.arange(len(rms_db)) * 0.010 + 0.0125
+
+fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10.0, 5.2), sharex=True)
+
+ax1.plot(t_wav, clean_wav, color="#0d6efd", linewidth=0.6, alpha=0.9)
+for s, e in segments:
+    ax1.axvspan(s, e, color="#198754", alpha=0.20, label="Vùng VAD giữ lại")
+ax1.set_title(f"Waveform & Vùng Speech VAD — {clean_rec['utterance_id']}")
+ax1.set_ylabel("Amplitude")
+handles, labels = ax1.get_legend_handles_labels()
+if handles:
+    ax1.legend([handles[0]], [labels[0]], loc="upper right", fontsize=8.5)
+
+ax2.plot(t_rms, rms_db, color="#6f42c1", linewidth=1.4, label="Frame RMS (dBFS)")
+ax2.axhline(-35.0, color="#dc3545", linestyle="--", linewidth=1.2, label="Threshold = -35 dBFS")
+ax2.set_title("Năng lượng ngắn hạn (25 ms frame, 10 ms hop)")
+ax2.set_xlabel("Thời gian (giây)")
+ax2.set_ylabel("dBFS")
+ax2.set_ylim(-65, 2)
+ax2.legend(loc="lower right", fontsize=8.5)
+ax2.grid(alpha=0.25)
+
+plt.tight_layout()
+plt.show()
+```
+
+### 3.4 Lưu ý về Resampling: So sánh `resample_poly` với tỉ lệ chính xác
+
+Khi chuyển từ `44100 Hz` sang `16000 Hz`, hàm `standardize_audio` tự tính `gcd(44100, 16000) = 100`, suy ra tỉ lệ tối giản `up=160, down=441`. Bộ lọc FIR đa pha (polyphase) của SciPy tự động áp dụng low-pass anti-aliasing trước khi giảm mẫu.
+
+```{python}
+from math import gcd
+
+for src_sr, dst_sr in [(44100, 16000), (24000, 16000), (48000, 24000)]:
+    g = gcd(src_sr, dst_sr)
+    print(f"{src_sr:>5} Hz -> {dst_sr:>5} Hz : up={dst_sr // g:>3}, down={src_sr // g:>3}")
+```
+
+### 3.5 Khảo sát độ nhạy của ngưỡng `threshold_db` trong VAD
+
+Chọn ngưỡng VAD quá cao sẽ cắt mất âm gió/phụ âm yếu; chọn quá thấp sẽ giữ nguyên tiếng ồn nền. Hãy thử 4 mức ngưỡng trên cùng một clip `clean_studio` và `asr_noisy`:
+
+```{python}
+noisy_rec = next(r for r in manifest if r["meta_tag"] == "asr_noisy")
+noisy_wav, noisy_sr = load_audio(data_dir / noisy_rec["audio_path"])
+
+print(f"{'Threshold':<12} | {'Clean trimmed (s)':>18} | {'Noisy trimmed (s)':>18}")
+print("-" * 56)
+for thr in [-45.0, -35.0, -25.0, -18.0]:
+    _, c_st = trim_silence_vad(clean_wav, clean_sr, threshold_db=thr, pad_ms=120.0)
+    _, n_st = trim_silence_vad(noisy_wav, noisy_sr, threshold_db=thr, pad_ms=120.0)
+    print(
+        f"{thr:>6.1f} dBFS | "
+        f"{c_st['trimmed_sec']:>6.2f}s (-{c_st['removed_ratio']*100:>4.1f}%)   | "
+        f"{n_st['trimmed_sec']:>6.2f}s (-{n_st['removed_ratio']*100:>4.1f}%)"
+    )
+```
+
+> Trên clip `asr_noisy` có nền ồn liên tục, ngưỡng `-45 dBFS` gần như không cắt được gì — đây chính là động lực để production dùng **Silero VAD** dựa trên đặc trưng phổ tiếng nói thay vì chỉ đo RMS thô.
+
+::: {.callout-warning}
+## Cạm bẫy & Anti-patterns trên Production
+- **Giảm mẫu bằng slicing (`audio[::2]`):** Không có bộ lọc chống gập phổ (anti-aliasing), gây méo tần số nghiêm trọng. Luôn dùng `scipy.signal.resample_poly`, `soxr` hoặc `torchaudio.functional.resample`.
+- **Dùng Energy VAD đơn giản trên môi trường ồn nặng:** Khi tiếng xe cộ hay nhạc nền đạt `-20 dBFS`, Energy VAD sẽ tưởng toàn bộ là tiếng nói. Trên production nên nâng cấp sang **Silero VAD** (mô hình ONNX siêu nhẹ chỉ ~2 MB chạy CPU rất nhanh).
+- **Cắt khoảng lặng sát 0 ms:** Làm mất phụ âm đầu/cuối khiến WER tăng vọt trên các từ ngắn.
+:::
+
+## 4. Bài tập thực hành phân tầng
+
+1. **Cơ bản:** Thử thay đổi `threshold_db` từ `-35.0` sang `-25.0` và `-45.0` ở mục 3.2 để quan sát sự thay đổi của `removed_ratio`.
+2. **Trung bình:** Viết đoạn code ngắn chạy `standardize_audio` trên 1 clip `asr_noisy` (16 kHz) và 1 clip `near_silent` — giải thích vì sao peak normalization trên clip `near_silent` sẽ khuếch đại toàn tiếng xì nền!
+3. **Nâng cao:** Mở `src/speech_pipeline/signal_prep.py`, thêm tham số `adaptive_floor: bool = False` tự động đặt ngưỡng = `max(threshold_db, p10_db + 10.0)` để thích ứng tốt hơn với file có nền ồn cao. Kiểm chứng bằng `uv run pytest tests/test_signal_and_acoustic_qa.py`.
+
+## 5. Tóm tắt nhanh (Key Takeaways)
+
+- Mọi pipeline speech đều bắt đầu bằng chuẩn hóa đồng nhất: **mono + polyphase FIR resampling + headroom normalization (`-1 dBFS`)**.
+- **Energy VAD** đơn giản, nhanh, hiệu quả cho audio phòng thu; với dữ liệu thực địa ồn nặng, hãy nâng cấp sang **Silero VAD**.
+- Luôn giữ **`pad_ms` (100–150 ms)** để bảo toàn phụ âm bật hơi yếu.

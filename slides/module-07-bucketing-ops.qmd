@@ -1,0 +1,74 @@
+---
+title: "Module 07 & 08 — Duration Bucketing & Speech DataOps"
+subtitle: "Giảm Padding Waste GPU, DuckDB ACID Catalog Sync & Dual-Track Capstone CI/CD"
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    incremental: true
+    transition: fade
+---
+
+## 1. Tại sao GPU lãng phí tiền cho số 0?
+
+$$
+\text{Padding Waste (\%)} = 100\% \times \frac{\sum_{B} \big(\max_{i \in B}(d_i)\cdot |B| - \sum_{i \in B} d_i\big)}{\sum_{B} \max_{i \in B}(d_i)\cdot |B|}
+$$
+
+- Xáo trộn ngẫu nhiên 1 clip `1.2s` chung batch với 1 clip `12s` -> toàn bộ batch pad lên `12s`!
+- **Duration-bucketed dynamic frame budget** gom clip tương đương độ dài -> tiết kiệm **25–50% chi phí GPU** và ổn định VRAM.
+
+## 2. Lưu ý khi dùng Bucketing thực tế
+
+- Sắp xếp cố định qua nhiều epoch -> thiên lệch gradient theo độ dài câu.
+- **Giải pháp chuẩn:** **semi-sorted bucketing** (thêm jitter nhỏ vào độ dài) + **shuffle thứ tự các batch** mỗi epoch.
+
+## 3. DuckDBSpeechCatalog: Đồng bộ 4 trạng thái ACID
+
+```{mermaid}
+flowchart LR
+    In["Curated Records"] --> Diff["So sánh<br/>(audio_sha256, text_sha256, split)"]
+    Diff --> Skip["Unchanged"]
+    Diff --> Add["Added"]
+    Diff --> Mod["Modified (sửa transcript!)"]
+    Diff --> Del["Deleted (gỡ bản quyền)"]
+```
+
+- Theo dõi cả **`audio_sha256`** lẫn **`text_sha256`** để bắt đúng mọi lần hiệu đính phụ đề.
+
+## 4. Dual-Track Speech Capstone DAG
+
+```{mermaid}
+flowchart LR
+    I["ingest"] --> A["curate_asr_track"]
+    I --> T["curate_tts_track"]
+    A --> S["split_and_shard_tts"]
+    T --> S
+    S --> C["sync_catalog"]
+    C --> R["generate_report"]
+```
+
+- Xuất đồng thời: `asr_manifest.parquet`, `tts_manifest.parquet`, `tts_shards/*.tar`, `manifest.json`, `speech_catalog.duckdb`, và `latest-quality-report.qmd`.
+
+## 5. Automated Speech Quality Gates
+
+- `ASR kept >= TTS kept` (đúng bản chất profile)
+- `min(tts.bandwidth_hz) >= 5500 Hz` (không lọt `fake_24k`!)
+- `Zero speaker leakage` giữa `train/val/test`
+- `SHA-256` khớp tuyệt đối với `tts_manifest.parquet`
+- `bucketed padding waste < naive padding waste`
+
+## 6. 4 GitHub Actions Workflows
+
+| Workflow | Vai trò |
+| --- | --- |
+| `deploy-docs.yml` | Capstone -> `quarto render` -> GitHub Pages |
+| `test-labs.yml` | `pytest -v` + 4 labs + Capstone CLI |
+| `demo-daily-pipeline.yml` | Cron `0 3 * * *` + Job Summary + Artifact |
+| `lint-and-guard.yml` | `ruff check/format` + chặn tracked file > 5 MB |
+
+## 7. Đọc chi tiết & thực hành
+
+- [Module 07 — Bucketing & Catalog Sync](../docs/07-bucketing-catalog-sync.qmd)
+- [Module 08 — Capstone Dual-Track & CI/CD](../docs/08-capstone-speech-e2e.qmd)
+- Chạy: `make capstone && make labs && make test`

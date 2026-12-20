@@ -1,0 +1,62 @@
+project:
+  type: website
+  output-dir: _site
+  render:
+    - index.qmd
+    - syllabus.qmd
+    - "docs/*.qmd"
+    - "slides/*.qmd"
+    - "reports/*.qmd"
+
+website:
+  title: "Speech Data Engineering cho ASR & TTS"
+  site-url: "https://tuandung222.github.io/speech-data-engineering-foundations/"
+  repo-url: "https://github.com/tuandung222/speech-data-engineering-foundations"
+  repo-actions: [source, issue]
+  page-navigation: true
+  search: true
+  navbar:
+    left:
+      - text: "Trang chủ"
+        href: index.qmd
+      - text: "Giáo trình"
+        href: syllabus.qmd
+      - text: "Bài giảng"
+        href: docs/01-audio-formats-sharding.qmd
+      - text: "Slides"
+        href: slides/index.qmd
+      - text: "Quality Report"
+        href: reports/latest-quality-report.qmd
+  sidebar:
+    style: "docked"
+    contents:
+      - index.qmd
+      - syllabus.qmd
+      - section: "8 Module bài giảng"
+        contents:
+          - docs/01-audio-formats-sharding.qmd
+          - docs/02-manifest-duckdb-sql.qmd
+          - docs/03-signal-prep-vad.qmd
+          - docs/04-acoustic-qa-dedup.qmd
+          - docs/05-text-norm-wer-cer.qmd
+          - docs/06-schemas-speaker-splits.qmd
+          - docs/07-bucketing-catalog-sync.qmd
+          - docs/08-capstone-speech-e2e.qmd
+      - section: "Slide giảng dạy"
+        contents:
+          - slides/index.qmd
+      - section: "Báo cáo tự động"
+        contents:
+          - reports/latest-quality-report.qmd
+
+format:
+  html:
+    theme: cosmo
+    css: styles.css
+    toc: true
+    code-copy: true
+    code-fold: false
+
+execute:
+  warning: false
+  echo: true
