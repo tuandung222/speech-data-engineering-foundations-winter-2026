@@ -57,17 +57,24 @@ def _render_report_qmd(
     tts_reasons = _format_reasons(tts_stats.get("reject_reasons", {}))
     a, t = asr_stats, tts_stats
     tr, va, te = split_summary["train"], split_summary["val"], split_summary["test"]
-    pn, pb = padding_info["naive"], padding_info["bucketed"]
+    pn, ps, pb = padding_info["naive"], padding_info.get("sorted_fixed"), padding_info["bucketed"]
     asr_kept_cell = f"**{a['output_count']} ({a['retention_rate_pct']}%)**"
     tts_kept_cell = f"**{t['output_count']} ({t['retention_rate_pct']}%)**"
     naive_row = (
-        f"| Naive shuffled | {pn['batches']} | {pn['padded_total_sec']} "
+        f"| Naive shuffled (fixed-8) | {pn['batches']} | {pn['padded_total_sec']} "
         f"| {pn['waste_sec']} | {pn['waste_pct']}% |"
+    )
+    sorted_row = (
+        f"| Sorted fixed-size (fixed-8) | {ps['batches']} | {ps['padded_total_sec']} "
+        f"| {ps['waste_sec']} | {ps['waste_pct']}% |"
+        if ps
+        else ""
     )
     bucket_row = (
         f"| **Duration-bucketed** | **{pb['batches']}** | **{pb['padded_total_sec']}** "
         f"| **{pb['waste_sec']}** | **{pb['waste_pct']}%** |"
     )
+    pad_rows = "\n".join(r for r in (naive_row, sorted_row, bucket_row) if r)
 
     return f"""---
 title: "Speech Data Quality Report — Dual-Track ASR & TTS"
@@ -92,13 +99,13 @@ và xuất bản lên GitHub Pages qua GitHub Actions.
 | **Đầu ra giữ lại** | {asr_kept_cell} | {tts_kept_cell} |
 | **Tổng thời lượng sạch (s)** | **{a["total_duration_sec"]} s** | **{t["total_duration_sec"]} s** |
 
-### Chi tiết lý do loại — ASR Track
+### Chi tiết lý do loại Acoustic QA — ASR Track
 
 | Lý do | Số clip |
 | --- | ---: |
 {asr_reasons}
 
-### Chi tiết lý do loại — TTS Track
+### Chi tiết lý do loại Acoustic QA — TTS Track
 
 | Lý do | Số clip |
 | --- | ---: |
@@ -116,8 +123,7 @@ và xuất bản lên GitHub Pages qua GitHub Actions.
 
 | Chiến lược batch | Số batch | Tổng giây padding | Giây lãng phí | Tỷ lệ |
 | --- | ---: | ---: | ---: | ---: |
-{naive_row}
-{bucket_row}
+{pad_rows}
 
 ## 4. Đồng bộ Speech Catalog (DuckDB) & Dấu vân tay Manifest
 
@@ -228,6 +234,9 @@ def run_speech_capstone(
 
         df_tts = pl.DataFrame(tagged_rows)
         atomic_write_parquet(df_tts, tts_parquet)
+        if shards_dir.exists():
+            for stale_tar in shards_dir.glob("*.tar"):
+                stale_tar.unlink()
         shard_paths = pack_webdataset_shards(tagged_rows, resolved_data, shards_dir, shard_size=12)
         padding_info = simulate_padding_efficiency(
             [float(r["duration_sec"]) for r in tagged_rows], batch_size=8, max_batch_sec=14.0

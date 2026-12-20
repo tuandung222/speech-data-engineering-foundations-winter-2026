@@ -21,6 +21,8 @@ def test_padding_efficiency_improves_with_bucketing() -> None:
     rng = random.Random(42)
     durs = [rng.uniform(0.8, 2.0) for _ in range(25)] + [rng.uniform(6.0, 12.0) for _ in range(15)]
     res = simulate_padding_efficiency(durs, batch_size=8, max_batch_sec=24.0, seed=42)
+    assert res["sorted_fixed"]["batches"] == res["naive"]["batches"]
+    assert res["sorted_fixed"]["waste_pct"] < res["naive"]["waste_pct"]
     assert res["bucketed"]["waste_pct"] < res["naive"]["waste_pct"]
 
 
@@ -47,6 +49,11 @@ def test_duckdb_speech_catalog_incremental_sync(tmp_path: Path) -> None:
     updated[0]["transcript_norm"] += " (edited)"
     s3 = catalog.sync_records(updated)
     assert s3.added == 0 and s3.modified == 1 and s3.deleted == 1
+
+    updated_spk = [dict(r) for r in updated]
+    updated_spk[1]["speaker_id"] = "spk_corrected"
+    s4 = catalog.sync_records(updated_spk)
+    assert s4.added == 0 and s4.modified == 1 and s4.deleted == 0
 
 
 def test_speech_capstone_end_to_end_and_idempotency(tmp_path: Path) -> None:

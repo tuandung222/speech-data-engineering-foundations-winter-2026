@@ -84,5 +84,18 @@ def test_dual_track_asr_vs_tts_curation() -> None:
     assert tts_stats["reject_reasons"].get("narrow_bandwidth", 0) >= 3
     assert tts_stats["reject_reasons"].get("clipped", 0) >= 3
     assert tts_stats["reject_reasons"].get("near_silent", 0) >= 2
+    assert asr_stats["alignment_removed"] == 2
+    assert tts_stats["alignment_removed"] == 2
+    assert sum(asr_stats["reject_reasons"].values()) == asr_stats["acoustic_removed"]
+    assert sum(tts_stats["reject_reasons"].values()) == tts_stats["acoustic_removed"]
+    assert any(r["utterance_id"] == "utt_048" for r in asr_kept)
+    assert any(r["utterance_id"] == "utt_048" for r in tts_kept)
     assert all(r["bandwidth_hz"] >= 5500.0 for r in tts_kept)
     assert all(r["sample_rate"] >= 22050 for r in tts_kept)
+
+
+def test_vad_rejects_short_impulse_click() -> None:
+    sr = 24000
+    wav = np.zeros(sr, dtype=np.float32)
+    wav[sr // 2 : sr // 2 + 5] = 0.9  # ~0.2 ms transient click
+    assert detect_speech_segments_vad(wav, sr, threshold_db=-35.0, min_speech_ms=200.0) == []

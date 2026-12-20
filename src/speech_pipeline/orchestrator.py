@@ -40,6 +40,11 @@ def atomic_write_parquet(df: pl.DataFrame, dest: Path) -> None:
     tmp_path = Path(tmp_name)
     try:
         df.write_parquet(tmp_path)
+        rfd = os.open(tmp_path, os.O_RDONLY)
+        try:
+            os.fsync(rfd)
+        finally:
+            os.close(rfd)
         os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, dest)
     except Exception:

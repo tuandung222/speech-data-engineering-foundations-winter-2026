@@ -87,11 +87,20 @@ def benchmark_audio_formats(audio_paths: list[Path], out_dir: Path) -> list[dict
             ti = tarfile.TarInfo(name=f"{stem}.flac")
             ti.size = len(payload)
             tf.addfile(ti, io.BytesIO(payload))
+
+            meta_bytes = json.dumps(
+                {"utterance_id": stem, "sample_rate": sr}, ensure_ascii=False
+            ).encode("utf-8")
+            mi = tarfile.TarInfo(name=f"{stem}.json")
+            mi.size = len(meta_bytes)
+            tf.addfile(mi, io.BytesIO(meta_bytes))
     wds_write_ms = (time.perf_counter() - t0) * 1000.0
 
     t1 = time.perf_counter()
-    with tarfile.open(tar_path, "r") as tf:
-        for member in tf.getmembers():
+    with tarfile.open(tar_path, "r|") as tf:
+        for member in tf:
+            if not member.name.endswith(".flac"):
+                continue
             raw = tf.extractfile(member)
             if raw is not None:
                 _data, _sr = sf.read(io.BytesIO(raw.read()), dtype="float32")
@@ -122,7 +131,11 @@ def benchmark_audio_formats(audio_paths: list[Path], out_dir: Path) -> list[dict
         srs.append(sr)
         flac_blobs.append(buf.getvalue())
     table = pa.table({"utterance_id": ids, "sample_rate": srs, "audio_flac": flac_blobs})
-    pa_parquet.write_table(table, pq_path, compression="zstd")
+    pa_parquet.write_table(
+        table,
+        pq_path,
+        compression={"utterance_id": "zstd", "sample_rate": "zstd", "audio_flac": "NONE"},
+    )
     pq_write_ms = (time.perf_counter() - t0) * 1000.0
 
     t1 = time.perf_counter()

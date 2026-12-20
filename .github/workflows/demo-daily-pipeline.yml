@@ -49,7 +49,16 @@ jobs:
             --force
 
       - name: Publish report to job summary
-        run: cat artifacts/daily/daily-quality-report.qmd >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          uv run python -c '
+          import os, re
+          from pathlib import Path
+          text = Path("artifacts/daily/daily-quality-report.qmd").read_text(encoding="utf-8")
+          text = re.sub(r"\A---\n.*?\n---\n*", "", text, count=1, flags=re.DOTALL)
+          lines = [ln for ln in text.splitlines() if not ln.strip().startswith(":::")]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines).strip() + "\n")
+          '
 
       - name: Upload daily pipeline artifacts
         uses: actions/upload-artifact@v4

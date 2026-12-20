@@ -52,7 +52,11 @@ $$
 - Nếu cùng 1 speaker nằm cả ở `train` lẫn `test`:
   - Mô hình học thuộc **âm sắc và micro quen thuộc** của người nói đó.
   - Điểm trên `test` **không phản ánh khả năng tổng quát hóa** sang giọng người mới.
-- Trên bộ mẫu repo: `ASR` (`38` utts: `train 25 / val 5 / test 8`), `TTS` (`23` utts: `train 15 / val 3 / test 5`), `0` speaker giao nhau.
+- Trên bộ mẫu repo (relative deficit split): `ASR` (`39` utts: `train 24 / val 5 / test 10`), `TTS` (`24` utts: `train 16 / val 3 / test 5`), `0` speaker giao nhau.
+
+::: {.notes}
+Nhắc thêm hai bẫy thực chiến: (1) dấu thanh kiểu cũ vs kiểu mới (`hòa`/`hoà`) đều là NFC hợp lệ; (2) dùng speaker embedding để bắt giọng trùng khác `speaker_id`.
+:::
 
 ## 6. Greedy Duration-Balanced Speaker-Disjoint Split
 

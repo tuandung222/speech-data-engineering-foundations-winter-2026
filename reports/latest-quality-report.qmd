@@ -4,7 +4,7 @@ subtitle: "Báo cáo tự động sinh cho lần chạy 2026-12-20"
 ---
 
 ::: {.callout-note}
-**Run ID:** `speech-capstone-2026-12-20` · **Ngày dữ liệu:** `2026-12-20` · **Thời điểm sinh:** `2026-12-20 13:55:46 UTC`
+**Run ID:** `speech-capstone-2026-12-20` · **Ngày dữ liệu:** `2026-12-20` · **Thời điểm sinh:** `2026-12-20 14:27:31 UTC`
 
 Báo cáo được sinh tự động bởi `python -m speech_pipeline.capstone`
 và xuất bản lên GitHub Pages qua GitHub Actions.
@@ -17,24 +17,22 @@ và xuất bản lên GitHub Pages qua GitHub Actions.
 | Đầu vào (`raw_manifest.jsonl`) | 48 | 48 |
 | Loại bởi Acoustic QA | 4 | 19 |
 | Loại trùng audio (PCM SHA-256) | 3 | 3 |
-| Loại lệch audio–text (CPS) | 3 | 3 |
-| **Đầu ra giữ lại** | **38 (79.17%)** | **23 (47.92%)** |
-| **Tổng thời lượng sạch (s)** | **122.37 s** | **74.96 s** |
+| Loại lệch audio–text (CPS) | 2 | 2 |
+| **Đầu ra giữ lại** | **39 (81.25%)** | **24 (50.0%)** |
+| **Tổng thời lượng sạch (s)** | **125.17 s** | **77.76 s** |
 
-### Chi tiết lý do loại — ASR Track
+### Chi tiết lý do loại Acoustic QA — ASR Track
 
 | Lý do | Số clip |
 | --- | ---: |
-| `alignment_outlier` | 3 |
 | `near_silent` | 2 |
 | `non_mono` | 1 |
 | `too_short` | 1 |
 
-### Chi tiết lý do loại — TTS Track
+### Chi tiết lý do loại Acoustic QA — TTS Track
 
 | Lý do | Số clip |
 | --- | ---: |
-| `alignment_outlier` | 3 |
 | `clipped` | 3 |
 | `low_sample_rate` | 8 |
 | `narrow_bandwidth` | 4 |
@@ -46,24 +44,25 @@ và xuất bản lên GitHub Pages qua GitHub Actions.
 
 | Tập | Số utterance | Tổng thời lượng (s) | Số speaker |
 | --- | ---: | ---: | ---: |
-| `train` | 15 | 50.32 | 5 |
-| `val` | 3 | 9.59 | 1 |
-| `test` | 5 | 15.05 | 2 |
+| `train` | 16 | 49.95 | 5 |
+| `val` | 3 | 11.05 | 1 |
+| `test` | 5 | 16.76 | 2 |
 
 ## 3. Hiệu quả Duration Bucketing (giảm lãng phí Padding GPU)
 
 | Chiến lược batch | Số batch | Tổng giây padding | Giây lãng phí | Tỷ lệ |
 | --- | ---: | ---: | ---: | ---: |
-| Naive shuffled | 3 | 88.06 | 13.1 | 14.88% |
-| **Duration-bucketed** | **7** | **76.5** | **1.54** | **2.01%** |
+| Naive shuffled (fixed-8) | 3 | 92.56 | 14.8 | 15.99% |
+| Sorted fixed-size (fixed-8) | 3 | 82.72 | 4.96 | 6.0% |
+| **Duration-bucketed** | **7** | **79.9** | **2.14** | **2.68%** |
 
 ## 4. Đồng bộ Speech Catalog (DuckDB) & Dấu vân tay Manifest
 
 | Thuộc tính | Giá trị |
 | --- | --- |
-| Utterances thêm mới (`added`) | 23 |
+| Utterances thêm mới (`added`) | 24 |
 | Cập nhật / Xóa | 0 / 0 |
-| Tổng bản ghi trong `speech_catalog.duckdb` | **23** |
+| Tổng bản ghi trong `speech_catalog.duckdb` | **24** |
 | Số WebDataset tar shards (`tts_shards/`) | **2** |
-| TTS Manifest SHA-256 | `902f0fe528db3bed0c8ec43f9260a52e1beab902087c172016d400631cc14392` |
-| ASR Manifest SHA-256 | `3cd611442326811f99c69445c9ed1819b752dd3ad7b0d41dd61aedd0ea7f6606` |
+| TTS Manifest SHA-256 | `2ce85764dd8ab256ba072068b15dcd593f81d46bcc6f474e29ba6990dbde4b78` |
+| ASR Manifest SHA-256 | `3d7856297023379fb1ba614b1f8735a2a4c7af3a58722df75c82cf65b02c4ba8` |

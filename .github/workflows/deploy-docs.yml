@@ -35,6 +35,7 @@ jobs:
       - name: Run Speech Capstone pipeline to refresh Quality Report
         run: |
           uv run python -m speech_pipeline.capstone \
+            --run-date "$(date -u +%Y-%m-%d)" \
             --output-dir artifacts/capstone \
             --report-md reports/latest-quality-report.qmd \
             --force

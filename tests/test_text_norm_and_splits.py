@@ -37,10 +37,15 @@ def test_vietnamese_number_words_and_tn_branches() -> None:
     asr_out = normalize_vietnamese_for_asr(raw)
 
     assert "!" in tts_out and "," in tts_out
+    assert tts_out.startswith("Ngày ")
     assert "thành phố Hồ Chí Minh" in tts_out
     assert "!" not in asr_out and "," not in asr_out
     assert asr_out == asr_out.lower()
     assert "chín mươi lăm phần trăm" in asr_out
+    assert normalize_vietnamese_for_asr("Cắt tại 3.4kHz và 16000 Hz!") == (
+        "cắt tại ba phẩy bốn ki lô héc và mười sáu nghìn héc"
+    )
+    assert "_" not in normalize_vietnamese_for_asr("utt_001_test")
 
 
 def test_unicode_nfd_nfc_and_wer_cer() -> None:
@@ -88,6 +93,10 @@ def test_validate_utterance_records_dlq() -> None:
     assert [v.utterance_id for v in valid] == ["ok"]
     assert [r["utterance_id"] for r in rejected] == ["stereo_bad"]
 
+    bad_hex = [{**candidates[0], "utterance_id": "bad_hex", "pcm_sha256": "!" * 64}]
+    v2, r2 = validate_utterance_records(bad_hex)
+    assert v2 == [] and [r["utterance_id"] for r in r2] == ["bad_hex"]
+
 
 def test_speaker_disjoint_split_and_leakage_guard() -> None:
     data_dir = get_sample_data_dir()
@@ -104,3 +113,12 @@ def test_speaker_disjoint_split_and_leakage_guard() -> None:
     leaked = {"train": [kept[0]], "val": [], "test": [kept[0]]}
     with pytest.raises(ValueError, match="Speaker leakage"):
         assert_no_speaker_leakage(leaked)
+
+    # Skewed 3-speaker case must still populate all 3 splits in ratio terms
+    skewed = [
+        {"speaker_id": "s1", "duration_sec": 50.0},
+        {"speaker_id": "s2", "duration_sec": 30.0},
+        {"speaker_id": "s3", "duration_sec": 20.0},
+    ]
+    skewed_splits = speaker_disjoint_split(skewed, ratios=(0.7, 0.15, 0.15))
+    assert all(len(rows) == 1 for rows in skewed_splits.values())

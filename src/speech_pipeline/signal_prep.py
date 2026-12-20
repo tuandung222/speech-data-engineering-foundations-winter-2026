@@ -94,14 +94,17 @@ def detect_speech_segments_vad(
         if flag and start_idx is None:
             start_idx = idx
         elif not flag and start_idx is not None:
-            s = max(0.0, start_idx * hop_sec - pad_sec)
-            e = min(duration_sec, idx * hop_sec + frame_ms / 1000.0 + pad_sec)
-            if e - s >= min_sec:
+            voiced_start = start_idx * hop_sec
+            voiced_end = min(duration_sec, (idx - 1) * hop_sec + frame_ms / 1000.0)
+            if voiced_end - voiced_start >= min_sec:
+                s = max(0.0, voiced_start - pad_sec)
+                e = min(duration_sec, voiced_end + pad_sec)
                 raw_segments.append((s, e))
             start_idx = None
     if start_idx is not None:
-        s = max(0.0, start_idx * hop_sec - pad_sec)
-        if duration_sec - s >= min_sec:
+        voiced_start = start_idx * hop_sec
+        if duration_sec - voiced_start >= min_sec:
+            s = max(0.0, voiced_start - pad_sec)
             raw_segments.append((s, duration_sec))
 
     # Merge overlapping padded segments

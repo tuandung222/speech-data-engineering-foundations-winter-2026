@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-import unicodedata
+import json
 
+from speech_pipeline.paths import get_sample_data_dir
 from speech_pipeline.text_norm import (
+    _levenshtein,
     compute_wer_cer,
     normalize_unicode_nfc,
     normalize_vietnamese_for_asr,
@@ -24,10 +26,22 @@ def main() -> None:
         print("ASR:", normalize_vietnamese_for_asr(s))
         print()
 
-    nfd = unicodedata.normalize("NFD", "tiếng Việt chuẩn hóa")
-    nfc = normalize_unicode_nfc(nfd)
-    print(f"NFD len={len(nfd)} vs NFC len={len(nfc)} | NFD==NFC? {nfd == nfc}")
-    print("WER/CER (NFD vs NFC raw):", compute_wer_cer(nfc, nfd))
+    manifest = [
+        json.loads(line)
+        for line in (get_sample_data_dir() / "raw_manifest.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    ]
+    nfd_rec = next(r for r in manifest if r["meta_tag"] == "nfd_unicode")
+    raw_nfd = nfd_rec["transcript"]
+    clean_nfc = normalize_unicode_nfc(raw_nfd)
+    naive_cer = _levenshtein(list(clean_nfc), list(raw_nfd)) / len(clean_nfc)
+    safe_metrics = compute_wer_cer(clean_nfc, raw_nfd)
+    print(f"=== Unicode NFD Trap ({nfd_rec['utterance_id']}) ===")
+    print(f"NFD len={len(raw_nfd)} vs NFC len={len(clean_nfc)} | NFD==NFC? {raw_nfd == clean_nfc}")
+    print(f"naive_cer (without NFC)  : {naive_cer:.4f}")
+    print(f"safe_metrics (with NFC)  : {safe_metrics}")
     print(
         "WER/CER (small typo):",
         compute_wer_cer(

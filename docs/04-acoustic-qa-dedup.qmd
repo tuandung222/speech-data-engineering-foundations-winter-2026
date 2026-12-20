@@ -84,11 +84,15 @@ def compute_effective_bandwidth_hz(audio: np.ndarray, sr: int, rolloff: float = 
 
 ```python
 # Trích từ src/speech_pipeline/acoustic_qa.py
-def compute_pcm_sha256(audio: np.ndarray) -> str:
-    """Hash quantized int16 mono PCM samples for exact waveform deduplication."""
+def compute_pcm_sha256(audio: np.ndarray, sr: int | None = None) -> str:
+    """Hash quantized int16 mono PCM samples (and optional sample rate) for exact dedup."""
     mono = to_mono(audio)
-    pcm16 = np.clip(np.round(mono * 32767.0), -32768, 32767).astype("<i2")
-    return hashlib.sha256(pcm16.tobytes()).hexdigest()
+    pcm16 = np.clip(np.round(mono * 32768.0), -32768, 32767).astype("<i2")
+    digest = hashlib.sha256()
+    if sr is not None:
+        digest.update(struct.pack("<I", int(sr)))
+    digest.update(pcm16.tobytes())
+    return digest.hexdigest()
 ```
 
 Chi tiết đáng lưu ý:
@@ -219,13 +223,15 @@ for stats in (asr_stats, tts_stats):
 ```
 
 **Điều cần quan sát:**
-- **`ASR_PROFILE` giữ `38/48` clips (`122.37s`)**: chấp nhận cả 8 clip `asr_noisy` và 3 clip telephony `fake_24k` (`narrow_bandwidth: 0`!).
-- **`TTS_PROFILE` giữ `23/48` clips (`74.96s`)**: loại sạch `low_sample_rate: 8`, `narrow_bandwidth: 4` (3 `fake_24k` + 1 clip biên thấp), `clipped: 3`, `near_silent: 2`, `too_short: 1`, `non_mono: 1`, `alignment_outlier: 3`, và `audio_dup_removed: 3`.
+- **`ASR_PROFILE` giữ `39/48` clips (`81.25%`, `125.17s`)**: chấp nhận cả 8 clip `asr_noisy`, 3 clip telephony `fake_24k` (`narrow_bandwidth: 0`!) và **giải cứu được `utt_048`** nhờ chuẩn hóa Unicode NFC trước khi tính CPS (`27.86 CPS`). Bốn lỗi acoustic thuần (`near_silent: 2, too_short: 1, non_mono: 1`), `audio_dup_removed: 3`, `alignment_removed: 2`.
+- **`TTS_PROFILE` giữ `24/48` clips (`50.0%`, `77.76s`)**: `reject_reasons` thuần acoustic (`sum = 19 == acoustic_removed`): `low_sample_rate: 8` (bị dừng trước bước kiểm tra `low_snr` do short-circuit), `narrow_bandwidth: 4` (3 `fake_24k` + `utt_016` có tổng phổ 5 sóng hài rời vượt mốc 95% ngay dưới 5.5 kHz ở `5354.7 Hz`), `clipped: 3`, `near_silent: 2`, `too_short: 1`, `non_mono: 1`; ngoài ra `audio_dup_removed: 3` và `alignment_removed: 2`.
+- Trong `compute_pcm_sha256(audio, sr=sr)`, repo nhân `32768.0` (khớp chuẩn `libsndfile` int16) và gắn tiền tố `sr` little-endian `uint32` để tránh va chạm giữa hai mảng mẫu giống nhau ở khác sample rate.
 
 ::: {.callout-warning}
 ## Cạm bẫy thực tế & Cách phát hiện
 - **Dùng chỉ số đơn lẻ `effective_bandwidth_hz` mà quên `rms_dbfs`/`snr_db`.** *Cách phát hiện:* xem điểm `near_silent` ở mục 4.1 (`bw = 11439.5 Hz` vì nhiễu trắng phủ đều phổ!).
-- **Dùng `P90/P10` thay thế hoàn toàn mô hình chất lượng cảm nhận.** *Giới hạn:* tiếng vang phòng (*reverb*) hay giọng méo nén MP3 không lộ hết qua `P90/P10`. Production nên bổ sung các chỉ số không tham chiếu học máy như **DNSMOS** (Reddy et al., 2021) hoặc **NISQA** (Mittag et al., 2021).
+- **Dùng `P90/P10` thay thế hoàn toàn mô hình chất lượng cảm nhận.** *Giới hạn:* tiếng vang phòng (**reverb**, đo bằng `RT60`/DRR) hay giọng méo nén MP3 không lộ hết qua `P90/P10`. Production nên bổ sung các chỉ số không tham chiếu học máy như **DNSMOS** (Reddy et al., 2021) hoặc **NISQA** (Mittag et al., 2021), kèm **forced alignment** (CTC / MFA / WhisperX) để bắt lỗi sai chữ cùng độ dài (điều CPS không thấy được!).
+- **Dùng `PCM SHA-256` để tìm bản sao gần đúng (*near-duplicate*).** *Giới hạn:* chỉ đổi volume, dịch 10 ms hoặc nén lại MP3/Opus là mã băm thay đổi 100%; cần bổ sung perceptual audio fingerprint hoặc acoustic embedding dedup.
 - **Lọc `mono` ở bước schema nhưng không lọc ở bước QA.** *Hậu quả:* lệch số lượng `output_count` giữa hai giai đoạn. Trong repo này, `require_mono=True` được bật ngay trong `QualityProfile` để đồng bộ.
 :::
 

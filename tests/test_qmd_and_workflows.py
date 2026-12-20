@@ -67,6 +67,23 @@ def test_github_workflow_yamls_are_valid() -> None:
         assert isinstance(data, dict) and "name" in data and "jobs" in data
 
 
+def test_no_local_file_uri_or_home_path_leaks() -> None:
+    """Prevent local macOS file:// URIs or /Users/ paths from leaking into published docs."""
+    root = get_project_root()
+    targets = (
+        [root / "index.qmd", root / "syllabus.qmd", root / "glossary.qmd", root / "README.md"]
+        + sorted((root / "docs").glob("*.qmd"))
+        + sorted((root / "slides").glob("*.qmd"))
+        + sorted((root / "reports").glob("*.qmd"))
+    )
+    for path in targets:
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        assert "file://" not in text, f"Local file:// URI leak in {path.relative_to(root)}"
+        assert "/Users/" not in text, f"Local /Users/ path leak in {path.relative_to(root)}"
+
+
 def _lecture_qmds() -> list[Path]:
     return sorted((get_project_root() / "docs").glob("[0-9][0-9]-*.qmd"))
 

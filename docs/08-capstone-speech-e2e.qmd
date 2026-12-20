@@ -48,7 +48,7 @@ flowchart LR
 | Thành phần trong khóa học | Tương đương quy mô lớn |
 | --- | --- |
 | `data/sample/audio/*.flac` | Object Storage (S3 / GCS / MinIO) với **FLAC** |
-| `pack_webdataset_shards()` | **WebDataset** (Aizman et al., 2020) / Mosaic Streaming / Parquet shards |
+| `pack_webdataset_shards()` | **WebDataset** (Aizman et al., 2019) / Mosaic Streaming / Parquet shards |
 | `DuckDB` Manifest Analytics | **DuckDB** / BigQuery / ClickHouse |
 | `signal_prep.py` (Energy VAD) | Silero VAD + `soxr` resampler + diarization |
 | `acoustic_qa.py` (SNR / BW) | **DNSMOS** (Reddy et al., 2021) / **NISQA** (Mittag et al., 2021) + forced alignment |
@@ -140,9 +140,9 @@ print("DAG tasks    :", {k: v["status"] for k, v in result["tasks"].items()})
 ```
 
 **Điều cần quan sát:**
-- **ASR track:** `38` utts (`122.37s`, `79.17%`) — bao gồm cả clip `asr_noisy` và telephony `fake_24k` (do `ASR_PROFILE.min_bandwidth_hz = 1800.0`).
-- **TTS track:** `23` utts (`74.96s`, `47.92%`) — loại sạch `low_sample_rate`, `narrow_bandwidth`, `clipped`, `near_silent`, `too_short`, `non_mono`, `alignment_outlier`.
-- **TTS shards & Catalog:** đóng thành `2` shard WebDataset `.tar`, đồng bộ đủ `added=23, total=23` vào `DuckDBSpeechCatalog`.
+- **ASR track:** `39` utts (`125.17s`, `81.25%`) — bao gồm cả clip `asr_noisy`, telephony `fake_24k` (do `ASR_PROFILE.min_bandwidth_hz = 1800.0`) và `utt_048` (sau khi chuẩn hóa NFC trước CPS).
+- **TTS track:** `24` utts (`77.76s`, `50.0%`) — loại sạch `low_sample_rate`, `narrow_bandwidth`, `clipped`, `near_silent`, `too_short`, `non_mono` và `2` `alignment_outlier`.
+- **TTS shards & Catalog:** đóng thành `2` shard WebDataset `.tar`, đồng bộ đủ `added=24, total=24` vào `DuckDBSpeechCatalog`.
 
 ### 4.2 Bảy Automated Speech Quality Gates
 
@@ -185,13 +185,14 @@ ax1.set_ylabel("Số utterance")
 ax1.bar_label(b1, padding=3, fontsize=9)
 ax1.set_ylim(0, max(counts) * 1.2)
 
-pad_modes = ["Naive Shuffled", "Duration-Bucketed"]
+pad_modes = ["Naive Shuffled\n(fixed-8)", "Sorted Fixed\n(fixed-8)", "Duration-Bucketed\n(budget=14s)"]
 pad_vals = [
     bundle["padding_info"]["naive"]["waste_pct"],
+    bundle["padding_info"]["sorted_fixed"]["waste_pct"],
     bundle["padding_info"]["bucketed"]["waste_pct"],
 ]
-b2 = ax2.bar(pad_modes, pad_vals, color=["#dc3545", "#198754"])
-ax2.set_title("Hiệu quả Padding trên tập TTS thực tế (23 clips)")
+b2 = ax2.bar(pad_modes, pad_vals, color=["#dc3545", "#fd7e14", "#198754"])
+ax2.set_title("Hiệu quả Padding trên tập TTS thực tế (24 clips)")
 ax2.set_ylabel("Padding Waste (%)")
 ax2.bar_label(b2, fmt="%.2f%%", padding=3, fontsize=9)
 ax2.set_ylim(0, max(pad_vals) * 1.28)
@@ -233,12 +234,12 @@ Xem báo cáo tự động mới nhất của kho tại: **[Speech Data Quality 
 2. Đảm bảo số liệu báo cáo JSON/Markdown luôn khớp tuyệt đối với số dòng thật sự nằm trong tệp Parquet đầu ra.<br>
 3. Ngăn người dùng hoặc task phía sau đọc nhầm một tệp Parquet/JSON bị ghi dở dang nếu quá trình chạy bị ngắt giữa chừng.<br>
 4. `lint-and-guard.yml`.<br>
-5. Vì trước bước kiểm tra băng thông trong `TTS_PROFILE`, clip `near_silent` đã bị loại bởi điều kiện `rms_dbfs` / `min_snr_db` (`snr = 0.8 dB < 20.0 dB`).
+5. Vì trước bước kiểm tra băng thông trong `TTS_PROFILE`, clip `near_silent` đã bị loại ngay bởi điều kiện `rms_dbfs < min_rms_dbfs` (`-60.04 dB < -35.0 dB`).
 </details>
 
 ## 7. Tài liệu tham khảo
 
-- ⭐ **Aizman, A., Maltby, G. & Breuel, T. (2020).** *High Performance I/O For Large Scale Deep Learning (WebDataset)*. IEEE Big Data.
+- ⭐ **Aizman, A., Maltby, G. & Breuel, T. (2019).** *High Performance I/O For Large Scale Deep Learning (WebDataset)*. IEEE International Conference on Big Data.
 - ⭐ **Moritz, P. et al. (2018).** *Ray: A Distributed Framework for Emerging AI Applications*. OSDI.
 - **POSIX `rename(2)`** — Bảo đảm nguyên tử khi thay thế tệp trong cùng hệ thống tệp.
 - **Reddy, C. K. A., Gopal, V. & Cutler, R. (2021).** *DNSMOS*. ICASSP; **Mittag, G. et al. (2021).** *NISQA*. Interspeech.

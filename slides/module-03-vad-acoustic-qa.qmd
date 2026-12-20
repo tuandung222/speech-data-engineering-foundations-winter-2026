@@ -32,7 +32,7 @@ $$
 ## 3. Cái bẫy khét tiếng: "Fake 24 kHz"
 
 - Header `sf.info()` ghi **24,000 Hz**!
-- Nhưng thực tế là file điện thoại **8 kHz** bị cắt sạch tần số trên `3.5 kHz` rồi upsample lại!
+- Nhưng thực tế là file điện thoại **8 kHz** bị cắt thông thấp tại `3.3 kHz` rồi upsample lại!
 - **Cách bắt quả tang:** Tính phổ công suất FFT $|X(f)|^2$, tìm tần số **$f_{95}$** (dưới đó chứa 95% năng lượng):
   - `clean_studio` (mẫu đo thật): $f_{95} = 6928.0\text{ Hz}$.
   - `fake_24k` (mẫu đo thật): $f_{95} = 2403.9\text{ Hz}$.
@@ -45,7 +45,11 @@ $$
 $$
 
 - Dùng khung mạnh (phân vị 90) chia khung nền (phân vị 10).
-- Kết hợp thêm **DNSMOS / NISQA / WV-MOS** trên production khi clip không có khoảng lặng nền.
+- Kết hợp thêm **DNSMOS / NISQA** trên production khi clip không có khoảng lặng nền.
+
+::: {.notes}
+Nhắc học viên phân biệt Peak dBFS vs RMS dBFS và luôn đo QA trước khi peak-normalize.
+:::
 
 ## 5. Exact Audio Deduplication bằng PCM SHA-256
 
@@ -54,8 +58,8 @@ $$
 
 ## 6. Hai Profile độc lập: `ASR_PROFILE` vs `TTS_PROFILE`
 
-- **`ASR_PROFILE` (`38/48` clips, `122.37s`):** chấp nhận `asr_noisy` 16 kHz và telephony `fake_24k` (`min_bandwidth_hz = 1800 Hz`).
-- **`TTS_PROFILE` (`23/48` clips, `74.96s`):** loại bỏ `low_sample_rate`, `narrow_bandwidth`, `clipped`, `near_silent`, `non_mono`, `too_short`.
+- **`ASR_PROFILE` (`39/48` clips, `125.17s`):** chấp nhận `asr_noisy` 16 kHz, telephony `fake_24k` (`min_bandwidth_hz = 1800 Hz`) và cứu `utt_048` nhờ NFC-before-CPS.
+- **`TTS_PROFILE` (`24/48` clips, `77.76s`):** loại bỏ `low_sample_rate`, `narrow_bandwidth`, `clipped`, `near_silent`, `non_mono`, `too_short`.
 
 ## 7. Đọc chi tiết & thực hành
 

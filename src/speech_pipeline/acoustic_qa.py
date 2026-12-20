@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import struct
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,7 @@ import numpy as np
 import soundfile as sf
 
 from speech_pipeline.signal_prep import compute_frame_rms_db, to_mono
+from speech_pipeline.text_norm import normalize_unicode_nfc
 
 
 @dataclass(frozen=True)
@@ -95,11 +97,15 @@ def compute_effective_bandwidth_hz(audio: np.ndarray, sr: int, rolloff: float = 
     return round(float(freqs[idx]), 1)
 
 
-def compute_pcm_sha256(audio: np.ndarray) -> str:
-    """Hash quantized int16 mono PCM samples for exact waveform deduplication."""
+def compute_pcm_sha256(audio: np.ndarray, sr: int | None = None) -> str:
+    """Hash quantized int16 mono PCM samples (and optional sample rate) for exact dedup."""
     mono = to_mono(audio)
-    pcm16 = np.clip(np.round(mono * 32767.0), -32768, 32767).astype("<i2")
-    return hashlib.sha256(pcm16.tobytes()).hexdigest()
+    pcm16 = np.clip(np.round(mono * 32768.0), -32768, 32767).astype("<i2")
+    digest = hashlib.sha256()
+    if sr is not None:
+        digest.update(struct.pack("<I", int(sr)))
+    digest.update(pcm16.tobytes())
+    return digest.hexdigest()
 
 
 def measure_acoustic_quality(
@@ -123,7 +129,7 @@ def measure_acoustic_quality(
     est_snr = 10.0 * np.log10(max(p90, 1e-12) / max(p10, 1e-12))
 
     bw_hz = compute_effective_bandwidth_hz(mono, sr, rolloff=0.95)
-    pcm_hash = compute_pcm_sha256(mono)
+    pcm_hash = compute_pcm_sha256(mono, sr=sr)
 
     return AcousticMetrics(
         duration_sec=round(dur, 3),
@@ -205,15 +211,15 @@ def curate_speech_corpus(
         seen_hashes.add(digest)
         after_dedup.append(rec)
 
-    # Speaking-rate alignment check
+    # Speaking-rate alignment check (normalize Unicode NFC first so NFD marks don't inflate CPS)
     kept: list[dict[str, Any]] = []
     align_removed = 0
     for rec in after_dedup:
         dur = float(rec["duration_sec"])
-        cps = len(str(rec.get("transcript", "")).strip()) / max(dur, 1e-6)
+        nfc_text = normalize_unicode_nfc(str(rec.get("transcript", ""))).strip()
+        cps = len(nfc_text) / max(dur, 1e-6)
         if cps < profile.min_cps or cps > profile.max_cps:
             align_removed += 1
-            reject_reasons["alignment_outlier"] += 1
             continue
         kept.append({**rec, "chars_per_sec": round(cps, 2)})
 

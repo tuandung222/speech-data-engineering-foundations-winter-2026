@@ -29,8 +29,10 @@ Bài học này giải thích cơ chế mã hóa âm thanh nền tảng, đo đ�
 Theo định lý lấy mẫu Nyquist–Shannon (Shannon, 1949), để tái tạo chính xác một tín hiệu băng thông giới hạn có tần số cao nhất $f_{\max}$, tần số lấy mẫu $f_s$ phải thỏa:
 
 $$
-f_s \ge 2 \cdot f_{\max}
+f_s > 2 \cdot f_{\max}
 $$
+
+(Bất đẳng thức **ngặt**: nếu lấy mẫu đúng tại $f_s = 2 f_{\max}$, tín hiệu $x(t) = \sin(2\pi f_{\max} t)$ có thể rơi đúng vào các điểm bằng `0` và mất hoàn toàn thông tin. Trong thực tế, do bộ lọc thông thấp chống gập phổ có dải chuyển tiếp hữu hạn, audio `16 kHz` giữ dải thông an toàn dưới ~`7.0–7.5 kHz`.)
 
 - **8 kHz** (chuẩn điện thoại PSTN ITU-T G.711): giới hạn Nyquist là 4 kHz.
 - **16 kHz** (phổ biến cho ASR băng rộng): giới hạn Nyquist là 8 kHz.
@@ -62,8 +64,8 @@ flowchart LR
 | **WAV (`PCM_16`)** | Không | Có | Debug tín hiệu, ghi âm trung gian |
 | **FLAC (`PCM_16`)** | Lossless (LPC) | **Có** | Lưu trữ lâu dài cho cả ASR và TTS |
 | **OGG Vorbis** | Lossy (psychoacoustic) | Không | Lưu trữ gọn/truyền phát; tránh train TTS studio từ bitrate thấp |
-| **WebDataset `.tar`** | Gộp cặp `.flac` + `.json` | Có | Streaming training tuần tự trên GPU (Aizman et al., 2020) |
-| **Parquet binary FLAC** | Cột nhị phân + Zstd metadata | Có | Lọc metadata bằng DuckDB/Polars, phân phối dataset |
+| **WebDataset `.tar`** | Gộp cặp `.flac` + `.json` | Có | Streaming training tuần tự trên GPU (Aizman et al., 2019) |
+| **Parquet binary FLAC** | Cột nhị phân (`NONE`) + Zstd metadata | Có | Lọc metadata bằng DuckDB/Polars, phân phối dataset |
 
 ## 3. Giải phẫu mã nguồn (Code Walkthrough)
 
@@ -185,8 +187,9 @@ plt.show()
 
 **Điều cần quan sát:**
 - `flac_lossless` (`1716.76 KB`, tỷ lệ `0.690` so với `wav_pcm16` `2489.75 KB`) giảm ~31% trên audio tổng hợp chứa nhiều sóng hài tần số cao và nhiễu Gaussian nhẹ (với giọng nói thật có nhiều khoảng lặng và dự đoán tuyến tính tốt hơn, FLAC thường nén gọn hơn nữa).
-- `ogg_vorbis` nhỏ nhất (`309.25 KB`, tỷ lệ `0.124`) nhưng là **nén lossy** và tốn thời gian mã hóa cao nhất (`write`).
-- `webdataset_tar` (`1730.00 KB`) chỉ thêm ~13 KB overhead định dạng tar cho 16 clip so với `flac_lossless` rời rạc, và giữ tốc độ đọc tuần tự rất tốt.
+- `ogg_vorbis` nhỏ nhất (tỷ lệ `~0.124` so với WAV) nhưng là **nén lossy** và tốn thời gian mã hóa cao nhất (`write`). Khi chuyển mã nhiều thế hệ (*transcoding generation loss*, ví dụ MP3 → WAV → FLAC), thông tin tần số cao đã mất không thể phục hồi; trong lưu trữ thực địa hiện đại, **Opus** thường cho hiệu suất/chất lượng tốt hơn MP3 ở bitrate thấp cho thoại.
+- `webdataset_tar` (`1750.00 KB`, gồm cả cặp `.flac` + `.json`) chỉ thêm ~33 KB overhead tar + metadata cho 16 clip so với `flac_lossless` rời rạc, và đạt tốc độ đọc tuần tự rất tốt nhờ stream `tarfile.open(..., "r|")`.
+- `parquet_flac` đặt nén theo từng cột (`audio_flac: NONE`, metadata: `zstd`) nên không nén kép Zstd lên FLAC đã nén (`1717.90 KB`).
 
 ### 4.3 Đóng gói WebDataset `.tar` shards & ước lượng chính xác GB vs GiB
 
@@ -221,6 +224,7 @@ for label, sr, ch in [
 - **Dùng codec lossy bitrate thấp làm nguồn train TTS studio.** *Triệu chứng:* giọng tổng hợp bị rè kim loại hoặc mất chi tiết âm xì tần số cao. *Cách phát hiện:* kiểm tra `format`/`subtype` qua `sf.info()` trước khi nhập kho.
 - **Nén `.tar.gz` lên trên các tệp FLAC/OGG đã nén.** *Hậu quả:* tốn CPU giải nén gzip trên từng epoch mà hầu như không tiết kiệm thêm dung lượng.
 - **Nhầm lẫn GB ($10^9$ B) với GiB ($2^{30}$ B).** *Hậu quả:* sai lệch ~7.4% khi tính dự toán dung lượng ở quy mô lớn.
+- **Đóng shard WebDataset không để ý DDP multi-GPU.** *Hậu quả:* số shard ít hơn `world_size × num_workers` khiến một số worker GPU ngồi chờ đói dữ liệu; nếu không trộn đều `speaker_id` *trước* khi đóng shard, shuffle buffer hữu hạn của WebDataset có thể trả nguyên mini-batch chỉ gồm 1 speaker!
 :::
 
 ## 5. Bài tập thực hành
@@ -232,18 +236,18 @@ for label, sr, ch in [
    <details><summary>Gợi ý</summary>Dùng `np.max(np.abs(wav_i16.astype(int) - ogg_i16.astype(int)))` để đo sai lệch đỉnh sau nén lossy.</details>
 
 3. **★★★ Nâng cao:** Cài đặt hàm `iter_webdataset_samples(shard_path)` đọc tuần tự từng cặp `(audio, sr, meta_dict)` thẳng từ file `.tar` mà không giải nén ra đĩa.
-   <details><summary>Gợi ý</summary>Duyệt `tf.getmembers()`, gom theo `Path(member.name).stem` rồi trả `sf.read(io.BytesIO(raw_flac), dtype="float32")` cùng `json.loads(raw_json)`.</details>
+   <details><summary>Gợi ý</summary>Dùng chế độ streaming chỉ tiến `with tarfile.open(shard_path, "r|") as tf:` và gom cặp theo `Path(member.name).stem` rồi trả `sf.read(io.BytesIO(raw_flac), dtype="float32")` cùng `json.loads(raw_json)` (tránh `tf.getmembers()` nạp toàn bộ chỉ mục).</details>
 
 ## 6. Câu hỏi tự kiểm tra
 
-1. Theo định lý Nyquist–Shannon, tần số cao nhất biểu diễn được với audio `16 kHz` là bao nhiêu?
+1. Theo định lý Nyquist–Shannon, điều kiện tần số lấy mẫu $f_s$ đối với audio có tần số cao nhất $f_{\max}$ là gì, và tại sao không dùng dấu `>=`?
 2. 1,000 giờ audio `24 kHz` mono `16-bit` PCM nặng chính xác bao nhiêu **GB** (hệ 10) và bao nhiêu **GiB** (hệ 2)?
 3. Vì sao không nên nén thêm `gzip` bên ngoài tệp `.tar` chứa các tệp `.flac`?
 4. Trong `audio_formats.py`, khác biệt giữa `sf.info(path)` và `sf.read(path)` là gì?
 5. Lợi ích cấu trúc của việc đặt `<utt_id>.flac` và `<utt_id>.json` kề nhau trong WebDataset `.tar`?
 
 <details><summary>Đáp án gợi ý</summary>
-1. $f_{\max} = f_s / 2 = 8{,}000\text{ Hz}$ (8 kHz).<br>
+1. Phải thỏa bất đẳng thức ngặt $f_s > 2 f_{\max}$ (ví dụ với `16 kHz`, $f_{\max} < 8{,}000\text{ Hz}$). Nếu $f_s = 2 f_{\max}$, sóng $\sin(2\pi f_{\max} t)$ có thể rơi đúng vào các điểm bằng 0.<br>
 2. $172.8\text{ GB}$ (hệ 10) $= 160.93\text{ GiB}$ (hệ 2).<br>
 3. Vì dữ liệu FLAC bên trong đã được nén entropy cao; lớp gzip chỉ làm tăng chi phí CPU mà gần như không giảm kích thước.<br>
 4. `sf.info()` chỉ đọc metadata header mà không decode waveform vào RAM, nhanh và nhẹ hơn rất nhiều khi kiểm kê hàng loạt.<br>
@@ -252,6 +256,6 @@ for label, sr, ch in [
 
 ## 7. Tài liệu tham khảo
 
-- ⭐ **Aizman, A., Maltby, G. & Breuel, T. (2020).** *High Performance I/O For Large Scale Deep Learning*. IEEE BigData (WebDataset).
+- ⭐ **Aizman, A., Maltby, G. & Breuel, T. (2019).** *High Performance I/O For Large Scale Deep Learning*. IEEE International Conference on Big Data (WebDataset).
 - ⭐ **Shannon, C. E. (1949).** *Communication in the Presence of Noise*. Proceedings of the IRE (định lý lấy mẫu Nyquist–Shannon).
-- **Żelasko, P. et al. (2021).** *Lhotse: a Speech Data Representation Library for the Modern Deep Learning Ecosystem*. NeurIPS Data-Centric AI Workshop.
+- **Żelasko, P., Povey, D., Trmal, J. & Khudanpur, S. (2021).** *Lhotse: a Speech Data Representation Library for the Modern Deep Learning Ecosystem*. NeurIPS Data-Centric AI Workshop (`arXiv:2110.12561`).

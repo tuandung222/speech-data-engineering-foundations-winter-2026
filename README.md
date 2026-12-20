@@ -30,8 +30,9 @@ speech-data-engineering-foundations/
 ├── reports/                    # Data Quality Report tự động sinh từ Capstone
 ├── src/speech_pipeline/        # Gói Python cốt lõi (type hints & docstring)
 ├── tests/                      # Bộ pytest kiểm tra pipeline, workflows và toàn bộ docs/*.qmd
-├── data/sample/                # Bộ 48 audio mẫu tổng hợp (< 3 MB) để CI chạy nhanh
+├── data/sample/                # Bộ 48 audio mẫu tổng hợp (~4.8 MB) để CI chạy nhanh
 ├── _quarto.yml                 # Cấu hình website & sidebar Quarto
+├── glossary.qmd                # Từ điển thuật ngữ song ngữ Anh–Việt
 ├── Makefile                    # Các lệnh tắt thường dùng
 └── pyproject.toml              # Dependency quản lý bằng uv
 ```

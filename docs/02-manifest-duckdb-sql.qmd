@@ -60,11 +60,15 @@ query = f"""
         FROM {source}
         GROUP BY speaker_id
     )
-    SELECT
-        speaker_id, region, utterances, total_sec,
-        ROUND(100.0 * total_sec / NULLIF(SUM(total_sec) OVER (), 0.0), 2) AS share_pct,
-        avg_dur_sec, avg_cps
-    FROM per_spk
+        SELECT
+            speaker_id,
+            region,
+            utterances,
+            total_sec,
+            ROUND(100.0 * total_sec / NULLIF(SUM(total_sec) OVER (), 0.0), 2) AS share_pct,
+            avg_dur_sec,
+            avg_cps
+        FROM per_spk
     ORDER BY total_sec DESC, speaker_id
 """
 ```
@@ -185,7 +189,7 @@ for row in src_summary:
 ```
 
 **Điều cần quan sát:**
-- Hãy nhìn kỹ `utt_048 (nfd_unicode)`: dù câu nói hoàn toàn bình thường, nó bị gắn cờ **`CPS = 36.43` (`chars = 102`)**! Lý do là transcript của `utt_048` ở dạng **Unicode NFD**, khiến dấu thanh tách rời làm `LENGTH()` tăng từ **78** (NFC) lên **102** (NFD) — tăng hơn 30% giả tạo! Đây là minh chứng trực tiếp cho bài học ở Module 05.
+- Hãy nhìn kỹ `utt_048 (nfd_unicode)`: truy vấn SQL thô gắn cờ **`CPS = 36.43` (`chars = 102`)** vì transcript của `utt_048` ở dạng **Unicode NFD**, khiến dấu thanh tách rời làm `LENGTH()` tăng từ **78** (NFC) lên **102** (NFD) — tăng hơn 30% giả tạo! Trong `curate_speech_corpus()` (Module 04), ta luôn chuẩn hóa NFC *trước* khi tính CPS nên `utt_048` đạt **`27.86 CPS`** và được giữ lại an toàn ở cả hai nhánh ASR và TTS.
 - Cột `max_ch` làm lộ ngay nguồn `podcast_44k` chứa audio stereo 2 kênh (`44100 Hz`).
 
 ::: {.callout-warning}

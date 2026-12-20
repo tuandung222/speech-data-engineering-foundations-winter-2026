@@ -24,11 +24,12 @@ _UNIT_MAP: dict[str, str] = {
     "dB": "đề xi ben",
 }
 
+_DECIMAL_RE = re.compile(r"\b(\d+)[.,](\d+)\s*(%|kHz|Hz|kg|ms|dB)?\b")
 _DATE_RE = re.compile(r"(?i)(?:ngày\s+)?\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
 _PCT_RE = re.compile(r"\b(\d+)%")
 _UNIT_RE = re.compile(r"\b(\d+)\s*(kHz|Hz|kg|ms|dB)\b")
-_NUM_RE = re.compile(r"\b\d{1,4}\b")
-_PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
+_NUM_RE = re.compile(r"\b\d{1,6}\b")
+_PUNCT_RE = re.compile(r"[^\w\s]|_", re.UNICODE)
 _WS_RE = re.compile(r"\s+")
 
 
@@ -72,9 +73,9 @@ def _read_three_digits(n: int) -> str:
 
 
 def vi_number_to_words(n: int) -> str:
-    """Convert non-negative integers up to 9999 into spoken Vietnamese words."""
-    if n < 0 or n > 9999:
-        raise ValueError("vi_number_to_words supports integers in [0, 9999]")
+    """Convert non-negative integers up to 999,999 into spoken Vietnamese words."""
+    if n < 0 or n > 999_999:
+        raise ValueError("vi_number_to_words supports integers in [0, 999999]")
     if n < 10:
         return _DIGITS[n]
     if n < 100:
@@ -82,7 +83,7 @@ def vi_number_to_words(n: int) -> str:
     if n < 1000:
         return _read_three_digits(n)
     thousands, rem = divmod(n, 1000)
-    head = f"{_DIGITS[thousands]} nghìn"
+    head = f"{_read_three_digits(thousands)} nghìn"
     if rem == 0:
         return head
     if rem < 10:
@@ -90,6 +91,32 @@ def vi_number_to_words(n: int) -> str:
     if rem < 100:
         return f"{head} không trăm {_read_two_digits(rem)}"
     return f"{head} {_read_three_digits(rem)}"
+
+
+def _read_fraction_digits(frac: str) -> str:
+    if len(frac) == 1 or frac.startswith("0"):
+        return " ".join(_DIGITS[int(ch)] for ch in frac)
+    return vi_number_to_words(int(frac))
+
+
+def _expand_decimal(match: re.Match[str]) -> str:
+    whole = vi_number_to_words(int(match.group(1)))
+    frac = _read_fraction_digits(match.group(2))
+    unit = match.group(3)
+    if unit == "%":
+        return f"{whole} phẩy {frac} phần trăm"
+    if unit:
+        return f"{whole} phẩy {frac} {_UNIT_MAP[unit]}"
+    return f"{whole} phẩy {frac}"
+
+
+def _expand_date(match: re.Match[str]) -> str:
+    prefix = "Ngày" if match.group(0).startswith("N") else "ngày"
+    return (
+        f"{prefix} {vi_number_to_words(int(match.group(1)))} "
+        f"tháng {vi_number_to_words(int(match.group(2)))} "
+        f"năm {vi_number_to_words(int(match.group(3)))}"
+    )
 
 
 def _expand_common_tokens(text: str) -> str:
@@ -100,14 +127,8 @@ def _expand_common_tokens(text: str) -> str:
         else:
             out = re.sub(rf"\b{re.escape(abbr)}\b", spoken, out)
 
-    out = _DATE_RE.sub(
-        lambda m: (
-            f"ngày {vi_number_to_words(int(m.group(1)))} "
-            f"tháng {vi_number_to_words(int(m.group(2)))} "
-            f"năm {vi_number_to_words(int(m.group(3)))}"
-        ),
-        out,
-    )
+    out = _DATE_RE.sub(_expand_date, out)
+    out = _DECIMAL_RE.sub(_expand_decimal, out)
     out = _PCT_RE.sub(lambda m: f"{vi_number_to_words(int(m.group(1)))} phần trăm", out)
     out = _UNIT_RE.sub(
         lambda m: f"{vi_number_to_words(int(m.group(1)))} {_UNIT_MAP[m.group(2)]}",
@@ -130,8 +151,8 @@ def normalize_vietnamese_for_asr(text: str) -> str:
 
 
 def _levenshtein(seq_a: list[str], seq_b: list[str]) -> int:
-    if not seq_a:
-        return len(seq_b)
+    if len(seq_a) < len(seq_b):
+        seq_a, seq_b = seq_b, seq_a
     if not seq_b:
         return len(seq_a)
     prev = list(range(len(seq_b) + 1))

@@ -21,6 +21,7 @@ def main() -> None:
         print(f"=== PROFILE: {profile.name.upper()} ===")
         print(f"  Input            : {stats['input_count']} clips")
         print(f"  Acoustic removed : {stats['acoustic_removed']} {stats['reject_reasons']}")
+        assert sum(stats["reject_reasons"].values()) == stats["acoustic_removed"]
         print(f"  PCM dup removed  : {stats['audio_dup_removed']}")
         print(f"  Align removed    : {stats['alignment_removed']}")
         print(

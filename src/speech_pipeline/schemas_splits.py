@@ -25,7 +25,7 @@ class UtteranceRecord(BaseModel):
     transcript_norm: str = Field(..., min_length=1)
     snr_db: float
     bandwidth_hz: float = Field(..., gt=0.0)
-    pcm_sha256: str = Field(..., min_length=64, max_length=64)
+    pcm_sha256: str = Field(..., min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("transcript", "transcript_norm")
     @classmethod
@@ -47,7 +47,7 @@ class SpeechDatasetManifest(BaseModel):
     utterance_count: int = Field(..., ge=0)
     total_duration_sec: float = Field(..., ge=0.0)
     speaker_count: int = Field(..., ge=0)
-    content_sha256: str = Field(..., min_length=64, max_length=64)
+    content_sha256: str = Field(..., min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     parent_sources: list[str]
     stats: dict[str, Any] = Field(default_factory=dict)
 
@@ -103,7 +103,7 @@ def speaker_disjoint_split(
         # Pick the split currently furthest below its target duration (in ratio terms)
         best_split = max(
             ("train", "val", "test"),
-            key=lambda s: (targets[s] - current[s], targets[s]),
+            key=lambda s: ((targets[s] - current[s]) / max(targets[s], 1e-9), targets[s]),
         )
         splits[best_split].extend(spk_rows)
         current[best_split] += spk_dur
@@ -133,10 +133,11 @@ def compute_file_sha256(path: Path) -> str:
 
 
 def write_manifest(manifest: SpeechDatasetManifest, path: Path) -> Path:
-    """Serialize a ``SpeechDatasetManifest`` to formatted JSON."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    """Serialize a ``SpeechDatasetManifest`` to formatted JSON atomically."""
+    from speech_pipeline.orchestrator import atomic_write_text
+
+    atomic_write_text(
         json.dumps(manifest.model_dump(), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
+        path,
     )
     return path

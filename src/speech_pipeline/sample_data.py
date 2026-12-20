@@ -1,6 +1,6 @@
 """Deterministic synthetic speech-like corpus generator for ASR & TTS labs.
 
-Generates 48 compact audio files (< 2 MB total on disk as FLAC/WAV) plus
+Generates 48 compact audio files (~4.8 MB total on disk as FLAC) plus
 ``raw_manifest.jsonl`` and ``eval_prompts.jsonl`` with realistic acoustic
 anomalies: studio clean, ASR-noisy, fake-24kHz upsampled telephony, clipping,
 near-silence, duration/channel outliers, exact duplicates, and text misalignments.
@@ -141,7 +141,7 @@ def _make_fake_24k_telephony(
     duration_sec: float,
     f0_hz: float,
 ) -> np.ndarray:
-    """Generate 8 kHz narrowband telephony audio (< 3.5 kHz) then upsample to 24 kHz."""
+    """Generate 8 kHz narrowband telephony audio (low-pass 3.3 kHz) then upsample to 24 kHz."""
     narrow = _synthesize_speech_like(
         rng,
         sr=8000,
@@ -151,7 +151,7 @@ def _make_fake_24k_telephony(
         noise_level=0.002,
     )
     t = np.arange(len(narrow), dtype=np.float64) / 8000.0
-    # Add realistic mid-band telephony formant energy around 1.8-3.0 kHz (< 3.5 kHz)
+    # Add realistic mid-band telephony formant energy around 1.8-3.0 kHz (low-pass 3.3 kHz)
     mid_band = 0.22 * np.sin(2.0 * np.pi * 2400.0 * t) + 0.16 * np.sin(2.0 * np.pi * 3050.0 * t)
     narrow_rich = narrow.astype(np.float64) + mid_band * np.clip(np.abs(narrow) * 2.0, 0.0, 1.0)
     sos = butter(6, 3300.0, btype="lowpass", fs=8000, output="sos")
@@ -241,7 +241,7 @@ def generate_sample_data(output_dir: Path | None = None, seed: int = 42) -> dict
         )
         clean_paths.append(add_clip(wav, 24000, spk_id, region, text, "studio_24k", "clean_studio"))
 
-    # 2. 8 noisy ASR-grade 16 kHz mono FLAC utterances (SNR ~12 dB: pass ASR, fail TTS)
+    # 2. 8 noisy ASR-grade 16 kHz mono FLAC utterances (SNR ~8.5-10 dB: pass ASR, fail TTS)
     for i, text in enumerate(_NOISY_TRANSCRIPTS):
         spk_id, f0, region = speakers[(i + 2) % len(speakers)]
         dur = round(py_rng.uniform(2.4, 3.9), 2)
@@ -266,7 +266,7 @@ def generate_sample_data(output_dir: Path | None = None, seed: int = 42) -> dict
         wav = _make_fake_24k_telephony(np_rng, duration_sec=3.1 + i * 0.25, f0_hz=f0)
         add_clip(wav, 24000, spk_id, region, text, "web_scraped_24k", "fake_24k")
 
-    # 4. 3 clipped recordings (> 3% samples saturated at +/- 1.0)
+    # 4. 3 clipped recordings (~0.9-1.4% samples with |x| >= 0.99: pass ASR, fail TTS)
     clip_texts = [
         "Micro đặt quá sát miệng khiến tín hiệu bị vỡ đỉnh liên tục.",
         "Âm lượng đầu vào khuếch đại quá mức tạo hiện tượng hard clipping.",

@@ -41,10 +41,11 @@ $$
 L_{\text{dBFS}} = 20 \log_{10}\!\big(\max(\text{RMS}, 10^{-9})\big)
 $$
 
-Mức chặn dưới `1e-9` tránh `log10(0) = -inf` trên khung toàn số 0 (`-180 dBFS`). Một vài mốc thực tế hữu ích:
-- `0 dBFS`: biên độ đỉnh $1.0$ (ngưỡng bão hòa clipping).
-- `-1.0 dBFS`: biên độ đỉnh $10^{-1/20} \approx 0.891$ — chừa khoảng dự trữ (*headroom*) tránh tràn biên độ khi resampling hoặc nén lại.
-- `-35 dBFS`: ngưỡng năng lượng mặc định tách tiếng nói/khoảng lặng cho audio phòng thu trong `signal_prep.py`.
+Mức chặn dưới `1e-9` tránh `log10(0) = -inf` trên khung toàn số 0 (`-180 dBFS`). Cần phân biệt rõ hai biến thể **dBFS**:
+- **Peak dBFS** ($20 \log_{10}(\max |x[n]|)$): `0 dBFS` ứng với biên độ đỉnh $1.0$ (ngưỡng clipping); `-1.0 dBFS` ứng với biên độ đỉnh $10^{-1/20} \approx 0.891$ — chừa khoảng dự trữ (*headroom*) tránh tràn biên độ khi resampling hoặc nén lại.
+- **RMS dBFS** ($20 \log_{10}(\text{RMS})$): đo năng lượng trung bình khung; ví dụ một sóng sin toàn thang có peak `0 dBFS` nhưng RMS là **`-3.01 dBFS`** ($1/\sqrt{2}$). Ngưỡng `-35 dBFS` trong `signal_prep.py` dùng **RMS dBFS** để tách tiếng nói/khoảng lặng cho audio phòng thu.
+
+Trong production speech nhiều người nói, **peak normalization** rất nhạy với một tiếng bật hơi/pop duy nhất (có thể kéo cả câu nói tụt âm lượng 10–15 dB); do đó người ta thường kết hợp **DC offset removal** (`x - mean(x)`) và **LUFS loudness normalization** (chuẩn ITU-R BS.1770 / EBU R128, ví dụ `-23` đến `-18 LUFS` kèm true-peak limiter). Ngoài ra, với audio **stereo 2 kênh** từ tổng đài (Agent kênh trái / Customer kênh phải), hãy **tách kênh thành 2 bản ghi riêng** thay vì lấy trung bình `mean(axis=1)` kẻo làm chồng chéo hai người nói hoặc triệt pha!
 
 ### 2.2 Tính tay tỉ lệ Polyphase Resampling
 
@@ -169,7 +170,7 @@ plt.tight_layout()
 plt.show()
 ```
 
-**Điều cần quan sát:** Đường `Frame RMS (dBFS)` tụt sâu xuống dưới `-35 dBFS` tại vùng lặng đầu/cuối và tại khoảng nghỉ ngắn giữa câu (~`1.6s`), nhưng nhờ `pad_ms = 120 ms` các biên được làm tròn sạch đến mili-giây (`(0.12, 1.695)` và `(1.7, 3.385)`), không còn sai số dấu phẩy động dài.
+**Điều cần quan sát:** Đường `Frame RMS (dBFS)` tụt sâu xuống dưới `-35 dBFS` tại vùng lặng đầu/cuối và các khoảng nghỉ ngắn giữa cụm âm; hàm `detect_speech_segments_vad` kiểm tra `min_speech_ms = 200 ms` trên *độ dài tiếng nói gốc chưa cộng padding* (nên chặn được xung nhiễu ngắn 0.2 ms), lấy đúng khung hoạt động cuối (`idx - 1`), rồi mới mở rộng `pad_ms = 120 ms` và làm tròn `round(..., 3)` để ra `[(0.12, 1.015), (1.7, 2.375), (2.38, 3.275)]` (`trimmed_sec = 3.155s`, cắt `8.8%`).
 
 ### 4.3 Khảo sát độ nhạy ngưỡng `threshold_db` & tỷ lệ `up/down`
 

@@ -28,9 +28,9 @@ flowchart LR
         B2["spk_01 (câu 5)"] --> BTe["test (trùng spk_01!)"]
     end
     subgraph Good["Speaker-Disjoint Split (0% rò rỉ)"]
-        G1["Cụm spk_02,03,04,05,07"] --> GTr["train (81.96s)"]
-        G2["Cụm spk_06"] --> GVa["val (13.82s)"]
-        G3["Cụm spk_01,08"] --> GTe["test (26.59s)"]
+        G1["Cụm spk_02,03,05,07,08"] --> GTr["train (78.40s)"]
+        G2["Cụm spk_04"] --> GVa["val (17.19s)"]
+        G3["Cụm spk_01,06"] --> GTe["test (29.58s)"]
     end
 ```
 
@@ -50,7 +50,7 @@ Bài toán phân hoạch cân bằng tổng trọng số này là bài toán **N
 
 1. Nhóm utterance theo `speaker_id` và tính tổng thời lượng mỗi speaker.
 2. Sắp xếp speaker giảm dần theo tổng thời lượng, phá hòa theo `speaker_id` tăng dần (`(-dur, speaker_id)`) để kết quả **tái lập 100%** giữa các lần chạy.
-3. Gán nguyên cụm speaker vào phân vùng có độ thiếu hụt `targets[s] - current[s]` lớn nhất (phá hòa theo `targets[s]` lớn hơn).
+3. Gán nguyên cụm speaker vào phân vùng có **tỷ lệ thiếu hụt tương đối** `(targets[s] - current[s]) / max(targets[s], 1e-9)` lớn nhất (phá hòa theo `targets[s]` lớn hơn) — tránh dồn hết speaker lớn vào `train` gây rỗng `test`!
 4. Gọi `assert_no_speaker_leakage(splits)` — nếu phát hiện bất kỳ speaker nào nằm ở 2 split thì ném `ValueError` ngay.
 
 ### 2.2 Tại sao `validate_utterance_records()` tách riêng DLQ thay vì `raise`?
@@ -76,7 +76,7 @@ class UtteranceRecord(BaseModel):
     transcript_norm: str = Field(..., min_length=1)
     snr_db: float
     bandwidth_hz: float = Field(..., gt=0.0)
-    pcm_sha256: str = Field(..., min_length=64, max_length=64)
+    pcm_sha256: str = Field(..., min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
 ```
 
 ```python
@@ -99,7 +99,7 @@ class UtteranceRecord(BaseModel):
         # Pick the split currently furthest below its target duration (in ratio terms)
         best_split = max(
             ("train", "val", "test"),
-            key=lambda s: (targets[s] - current[s], targets[s]),
+            key=lambda s: ((targets[s] - current[s]) / max(targets[s], 1e-9), targets[s]),
         )
         splits[best_split].extend(spk_rows)
         current[best_split] += spk_dur
@@ -212,7 +212,7 @@ tts_splits = speaker_disjoint_split(tts_kept, ratios=(0.70, 0.15, 0.15))
 assert_no_speaker_leakage(asr_splits)
 assert_no_speaker_leakage(tts_splits)
 
-for label, splits in (("ASR (38 utts)", asr_splits), ("TTS (23 utts)", tts_splits)):
+for label, splits in (("ASR (39 utts)", asr_splits), ("TTS (24 utts)", tts_splits)):
     print(f"=== {label} — 0% SPEAKER LEAKAGE ===")
     for name, rows in splits.items():
         spks = sorted({r["speaker_id"] for r in rows})
@@ -241,8 +241,8 @@ plt.show()
 ```
 
 **Điều cần quan sát:**
-- Nhánh ASR (`38` utts / `122.37s`): `train` = `25` utts (`81.96s`, 5 speakers), `val` = `5` utts (`13.82s`, `spk_06`), `test` = `8` utts (`26.59s`, `spk_01`, `spk_08`).
-- Nhánh TTS (`23` utts / `74.96s`): `train` = `15` utts (`50.32s`, 5 speakers), `val` = `3` utts (`9.59s`, `spk_01`), `test` = `5` utts (`15.05s`, `spk_07`, `spk_08`).
+- Nhánh ASR (`39` utts / `125.17s`): `train` = `24` utts (`78.40s`, 5 speakers), `val` = `5` utts (`17.19s`, `spk_04`), `test` = `10` utts (`29.58s`, `spk_01`, `spk_06`).
+- Nhánh TTS (`24` utts / `77.76s`): `train` = `16` utts (`49.95s`, 5 speakers), `val` = `3` utts (`11.05s`, `spk_03`), `test` = `5` utts (`16.76s`, `spk_04`, `spk_08`).
 - Vì tập mẫu chỉ có `8` speaker nên tỷ lệ thời lượng thực tế lệch nhẹ quanh `(70/15/15)` — khi số lượng speaker tăng (ví dụ hàng trăm speaker như trong LibriSpeech của Panayotov et al., 2015), thuật toán greedy tiến rất sát mục tiêu.
 
 ### 4.3 Kiểm chứng `assert_no_speaker_leakage()` chặn rò rỉ tức thì
@@ -263,6 +263,7 @@ except ValueError as err:
 ## Cạm bẫy thực tế & Cách phát hiện
 - **Chỉ tách speaker mà quên tách transcript / câu mẫu (`prompt leakage`).** *Cách phát hiện:* với corpus đọc sách hoặc kiểm thử TTS, đối chiếu giao điểm `normalize_vietnamese_for_asr(transcript)` giữa `train` và `eval_prompts.jsonl`.
 - **Áp dụng `speaker_disjoint_split` cho bài toán Single-Speaker TTS.** *Giới hạn:* khi chỉ có 1 diễn viên đọc (`speaker_id` giống nhau hết), hãy tách theo **chương sách hoặc phiên thu âm** (*book/session-disjoint split*) để tránh rò rỉ điều kiện phòng thu.
+- **Rò rỉ người nói ẩn (một người nhưng gán 2 `speaker_id` khác nhau).** *Cách phát hiện:* trong production đa nguồn, trích **speaker embeddings** (như ECAPA-TDNN) và kiểm tra cosine similarity giữa `train` và `test` để phát hiện giọng trùng dù khác ID!
 - **Dùng `set` Python không sắp xếp trước khi gán split.** *Hậu quả:* kết quả chia thay đổi ngẫu nhiên giữa các lần chạy. Trong `schemas_splits.py`, danh sách luôn sắp theo `(-dur, speaker_id)`.
 :::
 
@@ -297,4 +298,4 @@ except ValueError as err:
 
 - ⭐ **Pydantic v2 Documentation** — *Validation, Literal Constraints, and Custom Field Validators* (docs.pydantic.dev).
 - ⭐ **Panayotov, V., Chen, G., Povey, D. & Khudanpur, S. (2015).** *LibriSpeech: An ASR corpus based on public domain audio books*. ICASSP (nguyên tắc tách speaker rõ ràng giữa `train`, `dev` và `test`).
-- **Kleppmann, M. (2017).** *Designing Data-Intensive Applications* (O'Reilly) — Chương 4 (Schema Evolution) & Chương 10 (Batch Processing).
+- **Kleppmann, M. (2017).** *Designing Data-Intensive Applications* (O'Reilly) — Chương 4 (Encoding and Evolution) & Chương 10 (Batch Processing).

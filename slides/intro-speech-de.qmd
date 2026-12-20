@@ -24,7 +24,7 @@ Nhấn mạnh từ đầu rằng đây là khóa học thực chiến thuần CP
 
 | Tiêu chí | ASR | TTS |
 | --- | --- | --- |
-| Sample rate | 16 kHz | 22.05 – 48 kHz |
+| Sample rate | 16 kHz (hoặc 8 kHz telephony) | 22.05 – 48 kHz |
 | Nhiễu nền (SNR) | Khoan dung (≥ 8 dB) | Rất khắt khe (≥ 20 dB) |
 | Clipping | Nhỏ (< 2%) | Gần như 0 (< 0.5%) |
 | Dấu câu transcript | Bỏ dấu câu, lowercase | **Giữ dấu câu** cho prosody |
@@ -32,7 +32,7 @@ Nhấn mạnh từ đầu rằng đây là khóa học thực chiến thuần CP
 ## 3. Định lý Nyquist & Dung lượng âm thanh
 
 $$
-f_s \ge 2 \cdot f_{\max}, \qquad \text{Bytes/s} = f_s \times \frac{\text{bit\_depth}}{8} \times \text{channels}
+f_s > 2 \cdot f_{\max}, \qquad \text{Bytes/s} = f_s \times \frac{\text{bit\_depth}}{8} \times \text{channels}
 $$
 
 - **1,000 giờ** 24 kHz mono 16-bit PCM WAV: **`172.8 GB`** (thập phân) / **`160.93 GiB`** (nhị phân).
@@ -43,7 +43,7 @@ $$
 
 ```{mermaid}
 flowchart LR
-    Raw["500k .wav nhỏ rời rạc"] --> FLAC["Nén lossless FLAC (-50% đĩa)"]
+    Raw["500k .wav nhỏ rời rạc"] --> FLAC["Nén lossless FLAC (-31% mẫu)"]
     FLAC --> WDS["WebDataset .tar shards<br/>(utt.flac + utt.json)"]
     WDS --> GPU["Đọc tuần tự streaming -> GPU luôn no data"]
 ```
@@ -57,7 +57,7 @@ flowchart LR
 - Bắt lỗi lệch phụ đề bằng tốc độ nói (ngưỡng `ASR_PROFILE`: `[4.0, 30.0]`, `TTS_PROFILE`: `[6.0, 28.0]`):
   $$\text{CPS} = \frac{\text{len}(\text{transcript})}{\text{duration\_sec}}$$
 
-## 6. Bộ dữ liệu mẫu tích hợp (~4.7 MB, deterministic)
+## 6. Bộ dữ liệu mẫu tích hợp (~4.8 MB, deterministic)
 
 - 24 clip **clean studio 24 kHz** (8 speakers, 3 vùng miền)
 - 8 clip **ASR noisy 16 kHz**

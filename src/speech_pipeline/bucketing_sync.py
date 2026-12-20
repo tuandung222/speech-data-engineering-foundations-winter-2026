@@ -46,8 +46,15 @@ def simulate_padding_efficiency(
     real_sec = sum(durations)
     naive_pad_sec = naive_total_sec - real_sec
 
-    # Length-sorted dynamic frame-budget batching (bucketed by duration)
+    # Apples-to-apples length-sorted fixed-size batching (same batch count as naive)
     sorted_durs = sorted(durations)
+    sorted_fixed_batches = [
+        sorted_durs[i : i + batch_size] for i in range(0, len(sorted_durs), batch_size)
+    ]
+    sorted_fixed_total_sec = sum(max(b) * len(b) for b in sorted_fixed_batches)
+    sorted_fixed_pad_sec = sorted_fixed_total_sec - real_sec
+
+    # Length-sorted dynamic frame-budget batching (bucketed by duration)
     bucket_batches: list[list[float]] = []
     cur: list[float] = []
     for d in sorted_durs:
@@ -70,6 +77,12 @@ def simulate_padding_efficiency(
             "padded_total_sec": round(naive_total_sec, 2),
             "waste_sec": round(naive_pad_sec, 2),
             "waste_pct": round(100.0 * naive_pad_sec / naive_total_sec, 2),
+        },
+        "sorted_fixed": {
+            "batches": len(sorted_fixed_batches),
+            "padded_total_sec": round(sorted_fixed_total_sec, 2),
+            "waste_sec": round(sorted_fixed_pad_sec, 2),
+            "waste_pct": round(100.0 * sorted_fixed_pad_sec / sorted_fixed_total_sec, 2),
         },
         "bucketed": {
             "batches": len(bucket_batches),
@@ -114,23 +127,25 @@ class DuckDBSpeechCatalog:
         now_iso = datetime.now(UTC).isoformat()
 
         with duckdb.connect(str(self.db_path)) as conn:
-            existing_rows = conn.execute(
-                "SELECT utterance_id, audio_sha256, text_sha256, split FROM utterances"
-            ).fetchall()
-            existing = {r[0]: (r[1], r[2], r[3]) for r in existing_rows}
-
             conn.execute("BEGIN TRANSACTION")
             try:
+                existing_rows = conn.execute(
+                    "SELECT utterance_id, speaker_id, audio_sha256, text_sha256, split "
+                    "FROM utterances"
+                ).fetchall()
+                existing = {r[0]: (r[1], r[2], r[3], r[4]) for r in existing_rows}
+
                 for utt_id in sorted(set(existing) - set(incoming)):
                     conn.execute("DELETE FROM utterances WHERE utterance_id = ?", [utt_id])
                     deleted += 1
 
                 for utt_id, rec in sorted(incoming.items()):
+                    spk_id = str(rec["speaker_id"])
                     a_hash = str(rec["pcm_sha256"])
                     t_hash = _text_sha256(str(rec.get("transcript_norm", rec["transcript"])))
                     split_name = str(rec.get("split", "train"))
 
-                    if existing.get(utt_id) == (a_hash, t_hash, split_name):
+                    if existing.get(utt_id) == (spk_id, a_hash, t_hash, split_name):
                         unchanged += 1
                         continue
                     if utt_id in existing:
@@ -157,7 +172,7 @@ class DuckDBSpeechCatalog:
                         """,
                         [
                             utt_id,
-                            str(rec["speaker_id"]),
+                            spk_id,
                             a_hash,
                             t_hash,
                             float(rec["duration_sec"]),

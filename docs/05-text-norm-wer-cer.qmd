@@ -56,7 +56,7 @@ $$
 **Lưu ý toán học:**
 - WER và CER **không bị chặn trên bởi `1.0` (100%)**: nếu mô hình lặp từ do ảo giác giải mã (*hallucination*), $I \gg N$ làm WER vượt `1.0`.
 - Tiếng Việt dùng khoảng trắng để tách từng *âm tiết* (không tách từ ghép đa âm tiết), nên báo cáo song song **WER** (mức âm tiết) và **CER** (mức ký tự) giúp chẩn đoán phân biệt lỗi sai dấu thanh (CER thấp, WER cao) với lỗi mất/thêm từ (cả hai cùng cao).
-- Độ phức tạp bộ nhớ của cài đặt lăn hai hàng (`prev`, `curr`) là $O(\min(N, M))$ thay vì $O(N \cdot M)$, đủ gọn để chấm hàng nghìn câu trên CPU.
+- Độ phức tạp bộ nhớ của cài đặt lăn hai hàng (`prev`, `curr`) là **$O(\min(N, M))$** nhờ đảo `(seq_a, seq_b)` khi `len(seq_a) < len(seq_b)` ở đầu hàm `_levenshtein()`.
 
 ### 2.2 Tại sao `TTS` và `ASR` không dùng chung bước cuối của TN?
 
@@ -79,14 +79,8 @@ def _expand_common_tokens(text: str) -> str:
         else:
             out = re.sub(rf"\b{re.escape(abbr)}\b", spoken, out)
 
-    out = _DATE_RE.sub(
-        lambda m: (
-            f"ngày {vi_number_to_words(int(m.group(1)))} "
-            f"tháng {vi_number_to_words(int(m.group(2)))} "
-            f"năm {vi_number_to_words(int(m.group(3)))}"
-        ),
-        out,
-    )
+    out = _DATE_RE.sub(_expand_date, out)
+    out = _DECIMAL_RE.sub(_expand_decimal, out)
     out = _PCT_RE.sub(lambda m: f"{vi_number_to_words(int(m.group(1)))} phần trăm", out)
     out = _UNIT_RE.sub(
         lambda m: f"{vi_number_to_words(int(m.group(1)))} {_UNIT_MAP[m.group(2)]}",
@@ -114,7 +108,8 @@ def compute_wer_cer(ref: str, hyp: str) -> dict[str, float]:
 
 Chi tiết thiết kế đáng chú ý:
 - `_DATE_RE = re.compile(r"(?i)(?:ngày\s+)?\b(\d{1,2})/(\d{1,2})/(\d{4})\b")` có nhóm không bắt `(?:ngày\s+)?` để tránh sinh lỗi lặp từ `"ngày ngày hai mươi"` khi câu gốc đã có sẵn chữ `"ngày"`.
-- Thứ tự regex **phải chạy từ đặc thù đến tổng quát**: viết tắt → ngày → `%` → đơn vị (`kHz`, `ms`, `dB`) → số nguyên rời. Nếu chạy `_NUM_RE` trước, chuỗi `"95%"` sẽ biến thành `"chín mươi lăm%"` và `_PCT_RE` không khớp nữa!
+- Thứ tự regex **phải chạy từ đặc thù đến tổng quát**: viết tắt → ngày → **số thập phân** (`3.4kHz` → `ba phẩy bốn ki lô héc`, `3,5%` → `ba phẩy năm phần trăm`) → `%` → đơn vị (`kHz`, `ms`, `dB`) → số nguyên rời (`0..999,999`). Nếu chạy `_NUM_RE` trước, chuỗi `"95%"` sẽ biến thành `"chín mươi lăm%"` và `_PCT_RE` không khớp nữa!
+- `_expand_date` giữ nguyên viết hoa chữ `"Ngày"` đầu câu; `_PUNCT_RE = r"[^\w\s]|_"` loại bỏ cả dấu gạch dưới `_` ở nhánh ASR (vì `\w` bao gồm `_`).
 
 ## 4. Thực nghiệm chạy thật
 
@@ -234,7 +229,7 @@ print(f"\nAudit NFD: {len(nfd_hits)}/{len(manifest)} bản ghi cần chuẩn hó
 - **Quên `normalize_unicode_nfc()` trước khi tính `text_sha256` hoặc CPS.** *Cách phát hiện:* quét `rec["transcript"] != unicodedata.normalize("NFC", rec["transcript"])` ngay ở cổng ingest (bắt trúng `utt_048` ở mục 4.3).
 - **Chạy regex số nguyên rời trước regex ngày/phần trăm/đơn vị.** *Hậu quả:* phá hỏng pattern `"95%"` và `"24kHz"` khiến đơn vị không được mở rộng thành lời đọc.
 - **Đánh giá mô hình ASR với chuỗi tham chiếu vẫn giữ dấu câu nhưng dự đoán không có dấu câu (hoặc ngược lại).** *Cách phát hiện:* luôn đi qua đúng một hàm `normalize_vietnamese_for_asr()` cho cả `ref` và `hyp` trước khi gọi `compute_wer_cer()`.
-- **Giới hạn của rule-based TN:** Sproat & Jaitly (2016) chỉ ra rằng các chuỗi nhập nhằng ngữ cảnh (ví dụ `"2/3"` là ngày *hai tháng ba* hay phân số *hai phần ba*?) không thể giải bằng regex thuần mà cần bộ phân loại ngữ cảnh (WFST / neural TN) kèm kiểm duyệt ngoại lệ.
+- **Giới hạn của TN & phát hiện của Sproat & Jaitly (2016):** các chuỗi nhập nhằng ngữ cảnh (ví dụ `"2/3"` là *hai tháng ba* hay *hai phần ba*?) không giải được bằng regex thuần. Ngược lại, bài báo cũng chỉ ra **mô hình RNN thuần túy có thể sinh lỗi sai nghĩa hiếm gặp nhưng nghiêm trọng** (không chấp nhận được cho TTS), do đó production thường dùng FST covering grammar chặn kết hợp mô hình ngữ cảnh.
 :::
 
 ## 5. Bài tập thực hành
@@ -260,7 +255,7 @@ print(f"\nAudit NFD: {len(nfd_hits)}/{len(manifest)} bản ghi cần chuẩn hó
 1. Vì `Canonical Combining Class` của dấu nặng dưới (`U+0323`) là `220`, nhỏ hơn của dấu mũ trên (`U+0302`) là `230`, và UAX #15 bắt buộc sắp tăng dần theo `ccc`.<br>
 2. Tiếng Việt có khoảng trắng giữa các âm tiết nên WER nhạy với từng lỗi âm tiết/dấu thanh, còn CER phản ánh chính xác mức độ sai lệch ký tự (ví dụ sai 1 dấu thanh).<br>
 3. `_NUM_RE` sẽ đổi `"95"` thành `"chín mươi lăm"` trước, làm chuỗi `"chín mươi lăm%"` không còn khớp mẫu `r"\b(\d+)%"` của `_PCT_RE`.<br>
-4. Khi mô hình bị ảo giác lặp từ tạo ra số phép chèn ($I$) lớn hơn độ dài câu tham chiếu ($N$).<br>
+4. Khi tổng số lỗi $S + D + I > N$ (ví dụ ảo giác lặp từ làm $I$ lớn, hoặc thay thế toàn bộ câu $S = N$ kèm thêm $I \ge 1$ từ dư).<br>
 5. TTS cần dấu câu để học ngắt nghỉ, nhịp điệu và ngữ điệu câu hỏi/câu cảm; còn ASR (nhất là CTC và benchmark nói) cần đối chiếu nội dung từ được phát âm mà không phạt lệch dấu câu.
 </details>
 
@@ -269,3 +264,10 @@ print(f"\nAudit NFD: {len(nfd_hits)}/{len(manifest)} bản ghi cần chuẩn hó
 - ⭐ **Unicode Consortium — UAX #15:** *Unicode Normalization Forms* (NFC, NFD và Canonical Combining Class).
 - ⭐ **Sproat, R. & Jaitly, N. (2016).** *RNN Approaches to Text Normalization: A Challenge*. arXiv:1611.00068.
 - **Levenshtein, V. I. (1966).** *Binary codes capable of correcting deletions, insertions, and reversals*. Soviet Physics Doklady.
+
+## 8. Góc tiếng Việt nâng cao
+
+- **Đặt dấu thanh kiểu cũ vs kiểu mới (`hòa`/`hoà`, `thúy`/`thuý`):** *cả hai* đều là Unicode NFC hợp lệ nên `unicodedata.normalize("NFC", ...)` **không** hợp nhất được chúng! Khi chấm WER/CER tiếng Việt cần chốt một quy ước đặt dấu thống nhất cho cả `ref` lẫn `hyp`.
+- **Biến thể vùng miền & dấu thập phân:** `vi_number_to_words` dùng chuẩn `"nghìn"` + `"lẻ"`; thực tế miền Bắc thường nói `"nghìn/linh"`, miền Nam `"ngàn/lẻ"`, và văn bản dùng cả dấu phẩy (`3,4`) lẫn dấu chấm (`3.4`).
+- **Quy ước đo WER/CER:** phân biệt **Corpus WER** ($\sum(S+D+I)/\sum N$) với trung bình WER từng câu; ghi rõ **CER có hay không tính khoảng trắng**.
+- **ITN & Seq2seq ASR:** đầu ra ASR phục vụ người dùng cuối cần **Inverse Text Normalization (ITN)** (đổi *"chín mươi lăm phần trăm"* ngược về `"95%"`); các mô hình seq2seq hiện đại (như Whisper) thường giữ cả chữ hoa và dấu câu khác với CTC cổ điển.
