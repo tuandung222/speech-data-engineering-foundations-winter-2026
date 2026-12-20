@@ -2,8 +2,8 @@
 
 Repo bài giảng tiếng Việt **local-first**, viết bằng **Quarto** + **Python (`uv`)**, tự động kiểm thử code thực hành, chạy demo speech data pipeline định kỳ và xuất bản lên **GitHub Pages** bằng **GitHub Actions** (thuần CPU, không cần GPU hay tài khoản cloud trả phí).
 
-- **Trang bài giảng trực tuyến:** https://tuandung222.github.io/speech-data-engineering-foundations/
-- **Mã nguồn:** https://github.com/tuandung222/speech-data-engineering-foundations
+- **Trang bài giảng trực tuyến:** https://tuandung222.github.io/speech-data-engineering-foundations-winter-2026/
+- **Mã nguồn:** https://github.com/tuandung222/speech-data-engineering-foundations-winter-2026
 
 ## Nội dung 8 Module
 
@@ -21,7 +21,7 @@ Repo bài giảng tiếng Việt **local-first**, viết bằng **Quarto** + **P
 ## Cấu trúc thư mục
 
 ```text
-speech-data-engineering-foundations/
+speech-data-engineering-foundations-winter-2026/
 ├── .github/workflows/          # Deploy Pages, test labs, daily cron, lint & size guard
 ├── .devcontainer/              # GitHub Codespaces (Python 3.12 + libsndfile1 + uv + Quarto)
 ├── docs/                       # 8 bài giảng Quarto (.qmd) có code & biểu đồ matplotlib chạy thật

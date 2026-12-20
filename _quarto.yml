@@ -11,8 +11,8 @@ project:
 
 website:
   title: "Speech Data Engineering cho ASR & TTS"
-  site-url: "https://tuandung222.github.io/speech-data-engineering-foundations/"
-  repo-url: "https://github.com/tuandung222/speech-data-engineering-foundations"
+  site-url: "https://tuandung222.github.io/speech-data-engineering-foundations-winter-2026/"
+  repo-url: "https://github.com/tuandung222/speech-data-engineering-foundations-winter-2026"
   repo-actions: [source, issue]
   page-navigation: true
   search: true

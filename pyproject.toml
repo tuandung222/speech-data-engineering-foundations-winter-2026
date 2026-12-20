@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "speech-data-engineering-foundations"
+name = "speech-data-engineering-foundations-winter-2026"
 version = "0.1.0"
 authors = [{ name = "tuandung222" }]
 description = "Bài giảng tiếng Việt về nền tảng Speech Data Engineering cho ASR & TTS (local-first, Quarto + GitHub Actions)"
