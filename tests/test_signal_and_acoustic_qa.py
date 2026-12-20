@@ -79,6 +79,8 @@ def test_dual_track_asr_vs_tts_curation() -> None:
     assert len(asr_kept) > len(tts_kept)
     assert asr_stats["audio_dup_removed"] >= 3
     assert tts_stats["audio_dup_removed"] >= 3
+    assert asr_stats["reject_reasons"].get("non_mono", 0) >= 1
+    assert asr_stats["reject_reasons"].get("narrow_bandwidth", 0) == 0
     assert tts_stats["reject_reasons"].get("narrow_bandwidth", 0) >= 3
     assert tts_stats["reject_reasons"].get("clipped", 0) >= 3
     assert tts_stats["reject_reasons"].get("near_silent", 0) >= 2

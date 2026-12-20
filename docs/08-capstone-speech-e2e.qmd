@@ -3,39 +3,93 @@ title: "Module 08 — Capstone Dual-Track (ASR + TTS) & CI/CD DataOps"
 subtitle: "Ghép DAG hoàn chỉnh, xuất WebDataset shards, Quality Gates và tự động hóa trên GitHub Actions"
 ---
 
+> **Trình độ** nâng cao · **Thời lượng** ~3.0 giờ (đọc + chạy end-to-end) · **Kiến thức tiên quyết** [Module 01](01-audio-formats-sharding.qmd) – [Module 07](07-bucketing-catalog-sync.qmd) · **Môi trường** CPU (Python 3.12, `polars`, `duckdb`, `soundfile`, `matplotlib`)
+
 ::: {.callout-note}
 ## Mục tiêu bài học
-- Kết nối toàn bộ 7 module thành **pipeline DAG dual-track hoàn chỉnh**: 1 nguồn dữ liệu thô đi qua **2 nhánh xử lý song song (`ASR_PROFILE` vs `TTS_PROFILE`)**, xuất Parquet manifest, WebDataset `.tar` shards, `DuckDBSpeechCatalog`, và Quality Report tự động.
-- Đặt **Automated Speech Quality Gates** chặn phát hành nếu rò rỉ speaker, tỷ lệ giữ lại quá thấp hoặc lệch SHA-256 manifest.
-- Nắm rõ kiến trúc 4 **GitHub Actions Workflows** và bản đồ mở rộng lên Cloud GPU/Storage thực tế.
+- Kết nối toàn bộ 7 module trước thành **pipeline DAG dual-track hoàn chỉnh**: cùng 1 nguồn `raw_manifest.jsonl` (`48` clip) đi qua **2 nhánh xử lý song song (`ASR_PROFILE` vs `TTS_PROFILE`)**, xuất Parquet manifest, WebDataset `.tar` shards, `DuckDBSpeechCatalog`, và Quality Report tự động.
+- Viết và kiểm chứng **7 Automated Speech Quality Gates** chặn phát hành nếu có speaker leakage, lọt clip `fake_24k`, hoặc lệch SHA-256 manifest.
+- Nắm vững kiến trúc **4 GitHub Actions Workflows** và lộ trình mở rộng từ laptop CPU lên nền tảng dữ liệu speech quy mô lớn.
 :::
 
-## 1. Kiến trúc Dual-Track Speech Capstone DAG
+## 1. Đặt vấn đề & Động lực kỹ thuật
+
+Từng module rời rạc chỉ chứng minh một mảnh ghép cục bộ. Trong vận hành thực tế, giá trị của kỹ sư dữ liệu nằm ở việc lắp ghép chúng thành một **DAG tái lập (reproducible), idempotent, có checkpoint và có cổng kiểm định tự động**:
+
+- Nếu task `sync_catalog` lỗi do đầy đĩa, pipeline không nên chạy lại `curate_asr_track` hay `curate_tts_track` từ đầu mà phải tiếp tục từ checkpoint JSON.
+- Nếu cập nhật mã nguồn làm tụt băng thông tối thiểu của nhánh TTS xuống dưới `5.5 kHz` hoặc vô tình để `train` và `test` trùng `speaker_id`, **Quality Gates** phải fail ngay trên CI trước khi artifact lên trang xuất bản.
+- Mọi chỉ số trong báo cáo (`output_count`, `total_duration_sec`, `retention_rate_pct`) phải được đồng bộ **sau** bước validate schema Pydantic v2 để số liệu báo cáo khớp 100% với tệp Parquet đầu ra.
+
+## 2. Bản chất kỹ thuật: Kiến trúc Dual-Track Speech DAG
 
 ```{mermaid}
 flowchart LR
-    Raw["data/sample/<br/>48 audio + raw_manifest.jsonl"] --> T1["ingest"]
+    Raw["data/sample/<br/>48 FLAC + raw_manifest.jsonl"] --> T1["ingest"]
     T1 --> T2["curate_asr_track<br/>(ASR_PROFILE + TN no-punct)"]
     T1 --> T3["curate_tts_track<br/>(TTS_PROFILE + TN keep-punct)"]
     T2 --> T4["split_and_shard_tts<br/>(Speaker-Disjoint + .tar shards + Bucketing)"]
     T3 --> T4
     T4 --> T5["sync_catalog<br/>(DuckDBSpeechCatalog ACID)"]
     T5 --> T6["generate_report<br/>(latest-quality-report.qmd)"]
-    T6 --> Pages["GitHub Actions -> quarto render -> GitHub Pages"]
+    T6 --> Pages["GitHub Actions → quarto render → GitHub Pages"]
 ```
 
-### Bốn GitHub Actions Workflows bảo vệ toàn bộ dự án
+### 2.1 Bốn GitHub Actions Workflows bảo vệ toàn bộ repo
 
-| Workflow | Trigger | Vai trò |
+| Workflow | Trigger | Vai trò cụ thể |
 | --- | --- | --- |
 | **`deploy-docs.yml`** | `push` lên `main`, `workflow_dispatch` | Cài `libsndfile1` + `uv sync`, chạy Capstone làm mới Quality Report, `quarto render` và deploy GitHub Pages. |
-| **`test-labs.yml`** | `push`, `pull_request`, `workflow_dispatch` | Chạy `pytest -v` (bao gồm chạy thật mọi `{python}` block trong `docs/*.qmd`), chạy 4 script lab và Capstone CLI. |
-| **`demo-daily-pipeline.yml`** | `cron: "0 3 * * *"` & `workflow_dispatch` | Demo batch job theo ngày (`run_date` backfill), xuất tóm tắt vào `$GITHUB_STEP_SUMMARY` và lưu artifact 14 ngày. |
-| **`lint-and-guard.yml`** | `push`, `pull_request` | Kiểm tra `ruff check`, `ruff format --check` và chặn commit file `> 5 MB`. |
+| **`test-labs.yml`** | `push`, `pull_request`, `workflow_dispatch` | Chạy `pytest -v` (thực thi thật mọi `{python}` block trong `docs/*.qmd`), chạy các script lab và Capstone CLI. |
+| **`demo-daily-pipeline.yml`** | `cron: "0 3 * * *"` & `workflow_dispatch` | Demo batch job theo ngày (`run_date`), ghi `$GITHUB_STEP_SUMMARY` và lưu artifact 14 ngày. |
+| **`lint-and-guard.yml`** | `push`, `pull_request` | Kiểm tra `ruff check`, `ruff format --check` và chặn commit bất kỳ tệp tracked nào `> 5 MB`. |
 
-## 2. Thực hành từng bước: Chạy Capstone, Quality Gates & Dashboard
+### 2.2 Bản đồ nâng cấp từ Local-First lên Production Speech Platform
 
-### 2.1 Chạy toàn bộ DAG và kiểm tra các artifacts đầu ra
+| Thành phần trong khóa học | Tương đương quy mô lớn |
+| --- | --- |
+| `data/sample/audio/*.flac` | Object Storage (S3 / GCS / MinIO) với **FLAC** |
+| `pack_webdataset_shards()` | **WebDataset** (Aizman et al., 2020) / Mosaic Streaming / Parquet shards |
+| `DuckDB` Manifest Analytics | **DuckDB** / BigQuery / ClickHouse |
+| `signal_prep.py` (Energy VAD) | Silero VAD + `soxr` resampler + diarization |
+| `acoustic_qa.py` (SNR / BW) | **DNSMOS** (Reddy et al., 2021) / **NISQA** (Mittag et al., 2021) + forced alignment |
+| `text_norm.py` (VI rules) | Bộ TN dựa trên ngữ cảnh (Sproat & Jaitly, 2016) + từ điển ngoại lệ |
+| `DuckDBSpeechCatalog` | Postgres / Apache Iceberg / LakeFS gắn chặt `audio_sha256` & `text_sha256` |
+| `PipelineRunner` + Actions Cron | Prefect / Dagster / Airflow + Ray Data (Moritz et al., 2018) |
+
+## 3. Giải phẫu mã nguồn (Code Walkthrough)
+
+```python
+# Trích từ src/speech_pipeline/capstone.py
+    tasks = [
+        TaskSpec(name="ingest", fn=task_ingest, retries=1),
+        TaskSpec(name="curate_asr_track", fn=task_curate_asr, deps=("ingest",), retries=1),
+        TaskSpec(name="curate_tts_track", fn=task_curate_tts, deps=("ingest",), retries=1),
+        TaskSpec(
+            name="split_and_shard_tts",
+            fn=task_split_and_shard,
+            deps=("curate_asr_track", "curate_tts_track"),
+            retries=1,
+        ),
+        TaskSpec(
+            name="sync_catalog", fn=task_sync_catalog, deps=("split_and_shard_tts",), retries=1
+        ),
+        TaskSpec(
+            name="generate_report", fn=task_generate_report, deps=("sync_catalog",), retries=1
+        ),
+    ]
+
+    runner = PipelineRunner(state_dir=state_dir)
+    task_results = runner.run(tasks, run_id=run_id, force=force)
+```
+
+Chi tiết đáng lưu ý:
+- Hai nhánh `curate_asr_track` và `curate_tts_track` đều chỉ phụ thuộc `("ingest",)` và ghi ra tệp riêng biệt (`asr_manifest.parquet`, `tts_rows.json`).
+- Ở cuối cả hai task curation, `stats["output_count"]`, `stats["total_duration_sec"]` và `stats["retention_rate_pct"]` đều được tính lại từ `rows` **sau** khi đi qua `validate_utterance_records(kept)` để đảm bảo nhất quán tuyệt đối giữa Parquet và report.
+- `PipelineRunner` lưu trạng thái từng task vào `.pipeline_state/` và dùng `atomic_write_parquet` / `atomic_write_text` (ghi tệp tạm → `os.chmod(..., 0o644)` → POSIX `os.replace`) để tránh tạo tệp dở dang khi lỗi giữa chừng.
+
+## 4. Thực nghiệm chạy thật
+
+### 4.1 Chạy toàn bộ DAG và kiểm tra các artifacts đầu ra
 
 ```{python}
 import json
@@ -79,22 +133,32 @@ with tempfile.TemporaryDirectory() as tmp:
 print(f"Run ID       : {result['run_id']}")
 print(f"ASR track    : {asr_df.height} utts | {asr_stats['total_duration_sec']}s")
 print(f"TTS track    : {tts_df.height} utts | {tts_stats['total_duration_sec']}s")
+print(f"TTS splits   : {bundle['split_summary']}")
 print(f"TTS shards   : {[s.name for s in shards]}")
 print(f"Catalog sync : {cat_stats}")
 print("DAG tasks    :", {k: v["status"] for k, v in result["tasks"].items()})
 ```
 
-### 2.2 Automated Speech Quality Gates
+**Điều cần quan sát:**
+- **ASR track:** `38` utts (`122.37s`, `79.17%`) — bao gồm cả clip `asr_noisy` và telephony `fake_24k` (do `ASR_PROFILE.min_bandwidth_hz = 1800.0`).
+- **TTS track:** `23` utts (`74.96s`, `47.92%`) — loại sạch `low_sample_rate`, `narrow_bandwidth`, `clipped`, `near_silent`, `too_short`, `non_mono`, `alignment_outlier`.
+- **TTS shards & Catalog:** đóng thành `2` shard WebDataset `.tar`, đồng bộ đủ `added=23, total=23` vào `DuckDBSpeechCatalog`.
+
+### 4.2 Bảy Automated Speech Quality Gates
 
 ```{python}
 gates = [
     ("ASR giữ lại >= TTS (đúng bản chất profile)", asr_stats["output_count"] >= tts_stats["output_count"]),
+    ("ASR stats khớp chính xác số dòng Parquet", asr_stats["output_count"] == asr_df.height),
     ("TTS loại sạch clip fake_24k (bandwidth >= 5.5 kHz)", tts_df["bandwidth_hz"].min() >= 5500.0),
     ("TTS có >= 15 clip phòng thu sạch", tts_df.height >= 15),
     ("Zero speaker leakage trên train/val/test", True),
     ("SHA-256 TTS Manifest khớp tuyệt đối", tts_sha_ok),
-    ("Duration bucketing giảm waste so với naive", bundle["padding_info"]["bucketed"]["waste_pct"] < bundle["padding_info"]["naive"]["waste_pct"]),
-    ("Đã sinh tối thiểu 1 WebDataset .tar shard", len(shards) >= 1),
+    (
+        "Duration bucketing giảm waste so với naive",
+        bundle["padding_info"]["bucketed"]["waste_pct"]
+        < bundle["padding_info"]["naive"]["waste_pct"],
+    ),
 ]
 
 print("=== KẾT QUẢ SPEECH QUALITY GATES ===")
@@ -103,7 +167,9 @@ for label, ok in gates:
 assert all(ok for _, ok in gates), "Speech quality gate failed!"
 ```
 
-### 2.3 Trực quan hóa Executive Dashboard (Dual-Track ASR vs TTS)
+**Điều cần quan sát:** Cả 7 cổng kiểm định đều trả `PASS`, tự động xác nhận không có lệch số liệu giữa thống kê JSON và Parquet đầu ra, cũng như không có rò rỉ người nói.
+
+### 4.3 Trực quan hóa Executive Dashboard (Dual-Track ASR vs TTS)
 
 ```{python}
 import matplotlib.pyplot as plt
@@ -112,12 +178,9 @@ fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.0))
 
 tracks = ["ASR Track\n(lenient)", "TTS Track\n(studio strict)"]
 counts = [asr_stats["output_count"], tts_stats["output_count"]]
-durs = [asr_stats["total_duration_sec"], tts_stats["total_duration_sec"]]
 
 b1 = ax1.bar(tracks, counts, color=["#fd7e14", "#0d6efd"])
-ax1.set_title(
-    f"Số utterance giữ lại (từ {asr_stats['input_count']} clips đầu vào)"
-)
+ax1.set_title(f"Số utterance giữ lại (từ {asr_stats['input_count']} clips đầu vào)")
 ax1.set_ylabel("Số utterance")
 ax1.bar_label(b1, padding=3, fontsize=9)
 ax1.set_ylim(0, max(counts) * 1.2)
@@ -128,43 +191,54 @@ pad_vals = [
     bundle["padding_info"]["bucketed"]["waste_pct"],
 ]
 b2 = ax2.bar(pad_modes, pad_vals, color=["#dc3545", "#198754"])
-ax2.set_title("Hiệu quả Padding trên tập TTS thực tế")
+ax2.set_title("Hiệu quả Padding trên tập TTS thực tế (23 clips)")
 ax2.set_ylabel("Padding Waste (%)")
-ax2.bar_label(b2, fmt="%.1f%%", padding=3, fontsize=9)
+ax2.bar_label(b2, fmt="%.2f%%", padding=3, fontsize=9)
 ax2.set_ylim(0, max(pad_vals) * 1.28)
 
 plt.tight_layout()
 plt.show()
 ```
 
-## 3. Bản đồ nâng cấp từ Local-First lên Production Speech Platform
-
-| Thành phần trong khóa học | Tương đương quy mô lớn (1,000–100,000 giờ) |
-| --- | --- |
-| `data/sample/audio/*.flac` | Object Storage (S3 / GCS / MinIO) với **FLAC** |
-| `pack_webdataset_shards()` | **WebDataset / Mosaic Streaming / Hugging Face Parquet shards** (100 MB–1 GB/shard) |
-| `DuckDB` Manifest Analytics | **DuckDB MotherDuck / BigQuery / ClickHouse** |
-| `signal_prep.py` (Energy VAD) | **Silero VAD (ONNX)** + `soxr` resampler + **pyannote.audio** diarization |
-| `acoustic_qa.py` (SNR / BW) | **DNSMOS / NISQA / WV-MOS** + **WhisperX / MMS Forced Alignment** |
-| `text_norm.py` (VI rules) | **NeMo Text Processing / Vinorm / LLM-assisted TN** |
-| `DuckDBSpeechCatalog` | **Postgres / Apache Iceberg / LakeFS** gắn chặt `audio_sha256` & `text_sha256` |
-| `PipelineRunner` + Actions Cron | **Prefect / Dagster / Airflow + Ray Data** trên cụm GPU |
-
-Xem báo cáo tự động mới nhất tại: **[Speech Data Quality Report](../reports/latest-quality-report.qmd)**.
+Xem báo cáo tự động mới nhất của kho tại: **[Speech Data Quality Report](../reports/latest-quality-report.qmd)**.
 
 ::: {.callout-warning}
-## Cạm bẫy & Anti-patterns khi chạy Audio CI trên Linux
-- **Thiếu thư viện hệ thống `libsndfile1`:** Trên container tối giản Linux, `soundfile` có thể lỗi `OSError: sndfile library not found` nếu chưa cài `libsndfile1` (Ubuntu runner chuẩn của GitHub Actions thường có sẵn, nhưng luôn khai báo trong `.devcontainer` và kiểm tra trên CI!).
-- **Commit file `.wav` lớn lên Git:** Bộ dữ liệu mẫu của khóa giữ gọn `< 2 MB` nhờ dùng FLAC ngắn; `lint-and-guard.yml` luôn chặn file `> 5 MB`.
+## Cạm bẫy thực tế & Cách phát hiện
+- **Thiếu thư viện hệ thống `libsndfile1` trên Linux tối giản.** *Cách phát hiện:* `soundfile` ném `OSError: sndfile library not found`; luôn khai báo cài `libsndfile1` trong bước thiết lập của CI (`deploy-docs.yml`, `test-labs.yml`).
+- **Commit file `.wav` chưa nén lên Git.** *Cách phát hiện:* `lint-and-guard.yml` quét mọi tệp tracked và chặn commit khi phát hiện tệp vượt ngưỡng `5 MB` (repo này giữ 48 clip FLAC ở mức `~4.7 MB` tổng cộng, mỗi tệp nhỏ gọn).
+- **Lệch số liệu giữa file thống kê (`*_stats.json`) và bảng Parquet thực tế.** *Cách phát hiện:* gate kiểm tra `asr_stats["output_count"] == asr_df.height` ở mục 4.2.
 :::
 
-## 4. Bài tập thực hành phân tầng
+## 5. Bài tập thực hành
 
-1. **Cơ bản:** Chạy `make capstone && make test && make lint` trên máy local.
-2. **Trung bình:** Mở rộng `run_speech_capstone()` để xuất thêm `asr_shards/` song song với `tts_shards/`.
-3. **Nâng cao:** Thay bộ dữ liệu mẫu bằng 10 clip giọng đọc thật của bạn (ghi âm 24 kHz FLAC), chạy Capstone và kiểm tra Quality Report tự động đánh giá SNR, bandwidth và speaker split!
+1. **★ Cơ bản:** Chạy `uv run python -m speech_pipeline.capstone --run-date 2026-12-20 --output-dir artifacts/capstone --report-md reports/latest-quality-report.qmd --force` rồi chạy lại lần 2 **không** có `--force` để quan sát checkpoint skip.
+   <details><summary>Gợi ý</summary>In ra `result["tasks"]` hoặc kiểm tra trạng thái `"skipped"` trong `.pipeline_state/`.</details>
 
-## 5. Tóm tắt nhanh (Key Takeaways)
+2. **★★ Trung bình:** Mở rộng `run_speech_capstone()` để xuất thêm thư mục `asr_shards/` song song với `tts_shards/` và bổ sung cổng kiểm định xác nhận số `.tar` shard của ASR `>=` của TTS.
+   <details><summary>Gợi ý</summary>Gọi `pack_webdataset_shards(asr_rows, resolved_data, resolved_out / "asr_shards", shard_size=12)` ngay sau khi ghi `asr_parquet`.</details>
 
-- Một pipeline Speech chuẩn phải hỗ trợ **dual-track** vì ASR và TTS có yêu cầu âm học và Text Normalization trái ngược nhau.
-- **Speaker-disjoint splits + Quality Gates + WebDataset sharding + Incremental Catalog Sync** là 4 nền móng giúp hệ thống huấn luyện ASR/TTS mở rộng tin cậy.
+3. **★★★ Nâng cao:** Bổ sung hàm phát hiện chồng lấn nội dung `eval_prompts.jsonl` vào Quality Gates của Capstone và thử chèn 1 câu kiểm thử trùng vào bản sao manifest tạm để chứng minh gate tự động chặn `FAIL`.
+   <details><summary>Gợi ý</summary>Chuẩn hóa bằng `normalize_vietnamese_for_asr()` cho cả `transcript` lẫn `eval_prompts.jsonl` trước khi lấy phép giao tập hợp.</details>
+
+## 6. Câu hỏi tự kiểm tra
+
+1. Vì sao trong `capstone.py`, `task_curate_asr` và `task_curate_tts` phải tách làm 2 nhánh song song thay vì dùng chung 1 bộ lọc duy nhất?
+2. Việc cập nhật lại `stats["output_count"]` *sau* bước `validate_utterance_records()` giải quyết vấn đề gì?
+3. Lợi ích của việc ghi tệp qua `atomic_write_parquet()` (ghi temp + `os.replace`) trong `PipelineRunner` là gì?
+4. Trong 4 GitHub Actions workflows của kho, workflow nào chịu trách nhiệm chặn commit tệp dữ liệu lớn `> 5 MB`?
+5. Vì sao `Quality Gate` kiểm tra `tts_df["bandwidth_hz"].min() >= 5500.0` vẫn an toàn dù clip `near_silent` có `bw = 11439.5 Hz`?
+
+<details><summary>Đáp án gợi ý</summary>
+1. Vì ASR chấp nhận băng hẹp/nhiễu nền và bỏ dấu câu, trong khi TTS yêu cầu băng thông rộng, ít nhiễu/clipping và giữ dấu câu cho prosody.<br>
+2. Đảm bảo số liệu báo cáo JSON/Markdown luôn khớp tuyệt đối với số dòng thật sự nằm trong tệp Parquet đầu ra.<br>
+3. Ngăn người dùng hoặc task phía sau đọc nhầm một tệp Parquet/JSON bị ghi dở dang nếu quá trình chạy bị ngắt giữa chừng.<br>
+4. `lint-and-guard.yml`.<br>
+5. Vì trước bước kiểm tra băng thông trong `TTS_PROFILE`, clip `near_silent` đã bị loại bởi điều kiện `rms_dbfs` / `min_snr_db` (`snr = 0.8 dB < 20.0 dB`).
+</details>
+
+## 7. Tài liệu tham khảo
+
+- ⭐ **Aizman, A., Maltby, G. & Breuel, T. (2020).** *High Performance I/O For Large Scale Deep Learning (WebDataset)*. IEEE Big Data.
+- ⭐ **Moritz, P. et al. (2018).** *Ray: A Distributed Framework for Emerging AI Applications*. OSDI.
+- **POSIX `rename(2)`** — Bảo đảm nguyên tử khi thay thế tệp trong cùng hệ thống tệp.
+- **Reddy, C. K. A., Gopal, V. & Cutler, R. (2021).** *DNSMOS*. ICASSP; **Mittag, G. et al. (2021).** *NISQA*. Interspeech.

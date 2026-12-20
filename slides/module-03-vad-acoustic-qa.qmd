@@ -34,8 +34,9 @@ $$
 - Header `sf.info()` ghi **24,000 Hz**!
 - Nhưng thực tế là file điện thoại **8 kHz** bị cắt sạch tần số trên `3.5 kHz` rồi upsample lại!
 - **Cách bắt quả tang:** Tính phổ công suất FFT $|X(f)|^2$, tìm tần số **$f_{95}$** (dưới đó chứa 95% năng lượng):
-  - Studio 24 kHz thật: $f_{95} \approx 6\text{–}9\text{ kHz}$.
-  - Fake 24 kHz: $f_{95} < 3.6\text{ kHz}$!
+  - `clean_studio` (mẫu đo thật): $f_{95} = 6928.0\text{ Hz}$.
+  - `fake_24k` (mẫu đo thật): $f_{95} = 2403.9\text{ Hz}$.
+  - Lưu ý: `near_silent` có $f_{95} = 11439.5\text{ Hz}$ (nhiễu trắng phủ phẳng!) → phải lọc kết hợp `rms_dbfs` / `snr_db`.
 
 ## 4. Ước lượng SNR không cần tham chiếu
 
@@ -53,8 +54,8 @@ $$
 
 ## 6. Hai Profile độc lập: `ASR_PROFILE` vs `TTS_PROFILE`
 
-- **`ASR_PROFILE`:** giữ lại thêm clip `asr_noisy` 16 kHz -> tăng độ bền với nhiễu ngoài thực địa.
-- **`TTS_PROFILE`:** loại bỏ `asr_noisy`, `fake_24k`, `clipped`, `near_silent`, `stereo` -> giữ đúng tập phòng thu sạch.
+- **`ASR_PROFILE` (`38/48` clips, `122.37s`):** chấp nhận `asr_noisy` 16 kHz và telephony `fake_24k` (`min_bandwidth_hz = 1800 Hz`).
+- **`TTS_PROFILE` (`23/48` clips, `74.96s`):** loại bỏ `low_sample_rate`, `narrow_bandwidth`, `clipped`, `near_silent`, `non_mono`, `too_short`.
 
 ## 7. Đọc chi tiết & thực hành
 

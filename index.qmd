@@ -12,11 +12,11 @@ Khác với dữ liệu văn bản thuần (text), dữ liệu tiếng nói (**S
 
 Nếu chỉ mang tư duy xử lý văn bản áp sang âm thanh, bạn sẽ vấp ngay 5 lỗi kinh điển:
 
-1. **Nghẽn I/O do hàng trăm nghìn file `.wav` nhỏ:** Đọc lẻ tẻ từ S3/NFS làm GPU ngồi chờ I/O 70% thời gian -> cần **FLAC + WebDataset `.tar` shards**.
-2. **Sập bẫy "fake 24 kHz":** File upsample từ tổng đài 8 kHz mang header 24 kHz nhưng mất sạch tần số trên 3.6 kHz -> cần đo **effective bandwidth**.
-3. **Lệch tiêu chuẩn giữa ASR và TTS:** ASR *ưa* dữ liệu đa dạng và hơi ồn để tăng độ bền (robustness); TTS *bắt buộc* dữ liệu sạch phòng thu (SNR > 20 dB, không clipping, giữ dấu câu ngắt nhịp).
+1. **Nghẽn I/O do hàng trăm nghìn file `.wav` nhỏ:** Đọc lẻ tẻ từ S3/NFS tạo chi phí metadata lookup và random seek rất lớn → cần **FLAC + WebDataset `.tar` shards** để đọc tuần tự.
+2. **Sập bẫy "fake 24 kHz":** File upsample từ tổng đài 8 kHz (G.711) mang header 24 kHz nhưng mất năng lượng trên 3.4 kHz → đo **effective bandwidth** (`bw = 2403.9 Hz` vs `6928.0 Hz` trên dữ liệu mẫu).
+3. **Lệch tiêu chuẩn giữa ASR và TTS:** ASR *chấp nhận* dữ liệu nhiễu/băng hẹp (`38/48` clips giữ lại trên bộ mẫu); TTS *đòi hỏi* dữ liệu sạch phòng thu (`23/48` clips, SNR ≥ 20 dB, BW ≥ 5.5 kHz, không clipping, giữ dấu câu ngắt nhịp).
 4. **Rò rỉ người nói (`speaker leakage`):** Chia ngẫu nhiên `train/val/test` theo utterance khiến giọng của cùng một người nằm cả ở `train` lẫn `test`, làm điểm WER/CER đẹp ảo!
-5. **Đốt GPU cho toàn số 0 (`padding waste`):** Ghép ngẫu nhiên 1 clip 0.8s cùng 1 clip 14s vào chung batch khiến > 60% tính toán bị phí cho padding.
+5. **Đốt GPU cho toàn số 0 (`padding waste`):** Ghép ngẫu nhiên clip ngắn (`0.8s`) cùng clip dài (`12.5s`) vào chung batch gây `58.07%` lãng phí đệm trên bộ mô phỏng 80 clip — giảm còn `5.71%` nhờ **duration bucketing**.
 
 ## 2. ASR vs TTS: Hai yêu cầu dữ liệu trái ngược nhau
 
@@ -56,9 +56,11 @@ flowchart LR
 | | [05 — Vietnamese TN & WER/CER](docs/05-text-norm-wer-cer.qmd) | Unicode NFC vs NFD, tách nhánh TTS/ASR, Levenshtein WER/CER | ~2.5 giờ |
 | **Chặng 3: Production** | [06 — Schema & Speaker-Disjoint Split](docs/06-schemas-speaker-splits.qmd) | Pydantic v2, DLQ, chia `train/val/test` không rò rỉ speaker | ~2.0 giờ |
 | | [07 — Bucketing & Catalog Sync](docs/07-bucketing-catalog-sync.qmd) | Mô phỏng giảm padding waste, DuckDB ACID incremental sync | ~2.0 giờ |
-| **Chặng 4: Tích hợp** | [08 — Dual-Track Capstone & CI/CD](docs/08-capstone-speech-e2e.qmd) | DAG ASR + TTS, WebDataset shards, 4 GitHub Actions workflows | ~2.0 giờ |
+| **Chặng 4: Tích hợp** | [08 — Dual-Track Capstone & CI/CD](docs/08-capstone-speech-e2e.qmd) | DAG ASR + TTS, WebDataset shards, 4 GitHub Actions workflows | ~3.0 giờ |
 
-## 5. Bộ dữ liệu mẫu tích hợp sẵn (< 2 MB)
+Xem thêm: **[Thuật ngữ song ngữ Anh–Việt (Glossary)](glossary.qmd)** và **[Giáo trình chi tiết (Syllabus)](syllabus.qmd)**.
+
+## 5. Bộ dữ liệu mẫu tích hợp sẵn (`~4.7 MB`)
 
 Hàm `speech_pipeline.sample_data.generate_sample_data()` tạo deterministic (`seed=42`) **48 file âm thanh tổng hợp giống speech** mô phỏng đầy đủ các tình huống lỗi ngoài thực tế:
 

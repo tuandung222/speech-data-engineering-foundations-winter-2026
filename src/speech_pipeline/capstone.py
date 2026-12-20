@@ -172,6 +172,11 @@ def run_speech_capstone(
         rows = [v.model_dump() for v in valid]
         atomic_write_parquet(pl.DataFrame(rows), asr_parquet)
         stats["rejected_schema"] = len(rejected)
+        stats["output_count"] = len(rows)
+        stats["total_duration_sec"] = round(sum(float(r["duration_sec"]) for r in rows), 2)
+        stats["retention_rate_pct"] = (
+            round(100.0 * len(rows) / stats["input_count"], 2) if stats["input_count"] else 0.0
+        )
         atomic_write_text(
             json.dumps(stats, ensure_ascii=False, indent=2) + "\n",
             resolved_out / "asr_stats.json",
@@ -188,6 +193,11 @@ def run_speech_capstone(
         valid, rejected = validate_utterance_records(kept)
         rows = [v.model_dump() for v in valid]
         stats["rejected_schema"] = len(rejected)
+        stats["output_count"] = len(rows)
+        stats["total_duration_sec"] = round(sum(float(r["duration_sec"]) for r in rows), 2)
+        stats["retention_rate_pct"] = (
+            round(100.0 * len(rows) / stats["input_count"], 2) if stats["input_count"] else 0.0
+        )
         atomic_write_text(
             json.dumps(rows, ensure_ascii=False, indent=2) + "\n",
             resolved_out / "tts_rows.json",

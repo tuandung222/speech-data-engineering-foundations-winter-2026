@@ -11,10 +11,10 @@ format:
 
 ## 1. Kẻ phá hoại thầm lặng: Unicode NFD vs NFC
 
-- Mắt người nhìn giống hệt nhau: `"Việt"` vs `"Việt"`.
-- **NFD (macOS/PDF):** tách dấu thanh thành codepoint riêng (`len = 6`).
-- **NFC (chuẩn Linux/Web):** ký tự tổ hợp sẵn (`len = 4`).
-- Hậu quả: `ref == hyp` trả về **`False`**, điểm **CER vọt lên 30–45% giả tạo**!
+- Mắt người nhìn giống hệt nhau: `"ệ"` (NFC) vs `"ệ"` (NFD).
+- **NFD (UAX #15, macOS/PDF):** `['U+0065', 'U+0323', 'U+0302']` (`ccc`: `0, 220, 230` — độ dài `3`).
+- **NFC (Linux/Web):** `['U+1EC7']` (độ dài `1`).
+- Trên bản ghi thật `utt_048`: `NFD = 102` vs `NFC = 78` codepoints → **`naive CER = 0.5000` (50% lỗi giả!)**.
 
 ## 2. Hai nhánh Text Normalization tiếng Việt
 
@@ -50,8 +50,9 @@ $$
 ## 5. Tại sao Random Split phá hỏng Benchmark Speech?
 
 - Nếu cùng 1 speaker nằm cả ở `train` lẫn `test`:
-  - Mô hình học thuộc **âm sắc và micro quen thuộc**.
-  - Điểm Test WER = **3%**, nhưng khách hàng mới gọi đến WER = **28%**!
+  - Mô hình học thuộc **âm sắc và micro quen thuộc** của người nói đó.
+  - Điểm trên `test` **không phản ánh khả năng tổng quát hóa** sang giọng người mới.
+- Trên bộ mẫu repo: `ASR` (`38` utts: `train 25 / val 5 / test 8`), `TTS` (`23` utts: `train 15 / val 3 / test 5`), `0` speaker giao nhau.
 
 ## 6. Greedy Duration-Balanced Speaker-Disjoint Split
 

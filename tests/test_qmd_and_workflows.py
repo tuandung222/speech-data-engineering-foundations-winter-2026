@@ -36,6 +36,7 @@ def test_quarto_config_and_links() -> None:
     assert cfg["project"]["output-dir"] == "_site"
     render_list = cfg["project"].get("render", [])
     assert render_list and all("data/" not in item for item in render_list)
+    assert "glossary.qmd" in render_list, "glossary.qmd must be registered in project.render"
 
     sidebar_items = cfg["website"]["sidebar"]["contents"]
     navbar_items = cfg["website"]["navbar"]["left"]
@@ -78,9 +79,11 @@ def test_lecture_depth_and_python_chunks(
 ) -> None:
     content = qmd_path.read_text(encoding="utf-8")
     line_count = len(content.splitlines())
-    assert line_count >= 170, f"{qmd_path.name} is too thin ({line_count} lines)"
+    assert line_count >= 220, f"{qmd_path.name} is too thin ({line_count} lines)"
     assert "```{mermaid}" in content, f"{qmd_path.name} must include a Mermaid diagram"
     assert ".callout-warning" in content, f"{qmd_path.name} must include production pitfalls"
+    assert "<details>" in content, f"{qmd_path.name} must include collapsible hints/answers"
+    assert "Tài liệu tham khảo" in content, f"{qmd_path.name} must include verified references"
 
     blocks = _PY_BLOCK_RE.findall(content)
     assert len(blocks) >= 2, f"Expected >= 2 python blocks in {qmd_path.name}"

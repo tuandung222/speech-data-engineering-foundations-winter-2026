@@ -16,7 +16,10 @@ $$
 $$
 
 - Xáo trộn ngẫu nhiên 1 clip `1.2s` chung batch với 1 clip `12s` -> toàn bộ batch pad lên `12s`!
-- **Duration-bucketed dynamic frame budget** gom clip tương đương độ dài -> tiết kiệm **25–50% chi phí GPU** và ổn định VRAM.
+- **Mô phỏng đo thật trong repo (`simulate_padding_efficiency`):**
+  - 80 clips (`0.8–12.5s`, `budget=24s`): `58.07%` → **`5.71%`**.
+  - ASR thật (38 clips, `budget=14s`): `14.58%` → **`1.66%`**.
+  - TTS thật (23 clips, `budget=14s`): `14.88%` → **`2.01%`**.
 
 ## 2. Lưu ý khi dùng Bucketing thực tế
 

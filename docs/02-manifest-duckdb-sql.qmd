@@ -1,45 +1,82 @@
 ---
 title: "Module 02 — Phân tích Speech Manifest bằng DuckDB SQL"
-subtitle: "Thời lượng theo người nói, phân phối độ dài clip và phát hiện lệch phụ đề (CPS outliers)"
+subtitle: "Kiểm soát mất cân bằng speaker, duration buckets và phát hiện lỗi căn chỉnh audio–text (CPS)"
 ---
+
+> **Trình độ** cơ bản–trung cấp · **Thời lượng** ~2.0 giờ (đọc + thực hành) · **Kiến thức tiên quyết** [Module 01](01-audio-formats-sharding.qmd), SQL cơ bản · **Môi trường** CPU (Python 3.12, `duckdb`)
 
 ::: {.callout-note}
 ## Mục tiêu bài học
-- Tổ chức **Speech Manifest** (`utterance_id`, `audio_path`, `speaker_id`, `region`, `duration_sec`, `transcript`).
-- Dùng **DuckDB** phân tích trực tiếp manifest JSONL/Parquet mà không cần nạp toàn bộ file audio vào RAM.
-- Viết SQL Window Function tính **tỷ trọng thời lượng theo speaker**, phân nhóm **duration buckets**, và bắt lỗi **căn chỉnh audio–text** qua tốc độ nói **characters per second (CPS)**.
+- Thiết kế schema chuẩn cho **Speech Manifest** (`utterance_id`, `audio_path`, `speaker_id`, `region`, `source`, `duration_sec`, `sample_rate`, `channels`, `transcript`).
+- Dùng DuckDB tính **tỷ trọng thời lượng theo speaker** bằng Window Function `SUM(total_sec) OVER ()` mà không mở tệp âm thanh.
+- Phân nhóm **duration buckets** để kiểm soát phân phối độ dài đầu vào cho ASR/TTS.
+- Phát hiện sớm cặp **audio–text bị ghép lệch** thông qua chỉ số heuristic tốc độ ký tự trên giây (**CPS**).
 :::
 
-## 1. Tình huống thực tế: Phát hiện 2 lỗi chí mạng chỉ bằng 10 dòng SQL
+## 1. Đặt vấn đề & Động lực kỹ thuật
 
-Trước khi chạy job huấn luyện ASR/TTS kéo dài nhiều ngày, bạn chỉ có một file `raw_manifest.jsonl`. Nếu bỏ qua bước khám phá manifest bằng SQL, hai lỗi nghiêm trọng sẽ lọt thẳng vào batch đầu tiên:
+Trước khi tốn thời gian giải mã tín hiệu (Module 03–04) hay huấn luyện, một bảng **manifest** cho phép trả lời nhanh nhiều câu hỏi chẩn đoán dữ liệu chỉ bằng SQL:
 
-1. **Mất cân bằng speaker / vùng miền:** 1 giọng đọc chiếm 60% tổng thời lượng khiến mô hình thiên lệch (overfit) mạnh về âm sắc và phương ngữ đó.
-2. **Lỗi căn chỉnh phụ đề (`forced alignment error`):** Một đoạn audio dài 2.0 giây nhưng transcript chứa nguyên đoạn văn 240 ký tự (**120 CPS** — không người bình thường nào nói nhanh thế!), hoặc đoạn audio 4.2 giây nhưng transcript chỉ ghi `"ờ"` (**0.24 CPS**).
+1. **Mất cân bằng người nói / vùng miền:** nếu một số ít speaker chiếm tỷ trọng quá lớn về thời lượng, mô hình có nguy cơ quá khớp âm sắc hoặc phương ngữ của nhóm đó.
+2. **Không đồng nhất container:** phát hiện nguồn nào đang trộn `stereo` (`max_ch = 2`) hoặc nhiều `sample_rate` khác nhau (như `16000`, `24000`, `44100 Hz`).
+3. **Lỗi căn chỉnh phụ đề (`forced alignment error`):** những cặp có transcript quá dài so với clip ngắn (ví dụ 230 ký tự nhồi vào 2.0 giây -> `115 CPS`) hoặc transcript quá cụt so với clip dài (ví dụ `"ờ"` cho 4.2 giây -> `0.24 CPS`).
 
 ## 2. Bản chất kỹ thuật: Manifest-First Workflow & Chỉ số CPS
 
 ```{mermaid}
 flowchart LR
-    Audio["data/sample/audio/*.flac"] --> Man["raw_manifest.jsonl"]
+    Audio["data/sample/audio/*.flac"] --> Man["raw_manifest.jsonl<br/>(48 utterances)"]
     Man --> Duck["DuckDB SQL Engine"]
-    Duck --> Spk["Speaker Balance<br/>(SUM OVER share_pct)"]
+    Duck --> Spk["Speaker Duration Share<br/>SUM(total_sec) OVER ()"]
     Duck --> Dur["Duration Buckets<br/>(<1s, 1-3s, 3-6s, >6s)"]
-    Duck --> CPS["CPS Outlier Detection<br/>(LENGTH(transcript) / duration_sec)"]
+    Duck --> CPS["CPS Outlier Detection<br/>LENGTH(transcript) / duration_sec"]
 ```
 
-Với tiếng Việt tự nhiên (tốc độ nói trung bình khoảng 3–5 âm tiết/giây, mỗi âm tiết khoảng 3–5 ký tự kể cả dấu cách), **tốc độ ký tự trên giây (CPS)** bình thường rơi quanh **`8 – 24 chars/sec`**:
+Định nghĩa chỉ số tốc độ nói theo ký tự (**Characters Per Second — CPS**):
 
 $$
-\text{CPS} = \frac{\text{len}(\text{transcript})}{\text{duration\_sec}}
+\text{CPS} = \frac{\text{LENGTH}(\text{transcript})}{\text{duration\_sec}}
 $$
 
-- **CPS quá cao (`> 28`):** khả năng cao transcript bị ghép thừa dòng sau hoặc audio bị cắt cụt!
-- **CPS quá thấp (`< 5`):** khả năng cao audio có khoảng lặng quá dài, chứa nhạc nền/nhiễu, hoặc thiếu chữ trong transcript!
+Trên bộ mẫu này, `detect_speaking_rate_outliers()` đặt dải tham chiếu **`[5.0, 28.0]` chars/sec**:
+- `CPS > 28.0`: cảnh báo transcript có thể bị ghép thừa dòng sau, **hoặc** chuỗi đang ở dạng Unicode NFD làm phình `LENGTH()` (ta sẽ quan sát đúng hiện tượng này ở mục 4.2!).
+- `CPS < 5.0`: cảnh báo transcript thiếu chữ hoặc audio chứa khoảng lặng/nhạc nền dài.
 
-## 3. Thực hành từng bước với DuckDB SQL
+Lưu ý quan trọng: vì các chữ số viết tắt ngắn (như `"2026"` = 4 ký tự) khi đọc thành tiếng Việt rất dài (*"hai nghìn không trăm hai mươi sáu"* = 33 ký tự), CPS chỉ nên xem là **bộ lọc sơ bộ ở bước khám phá** và nên tính lại **sau Text Normalization** (Module 05).
 
-### 3.1 Phân tích tỷ trọng thời lượng theo Speaker & Vùng miền
+## 3. Giải phẫu mã nguồn (Code Walkthrough)
+
+```python
+# Trích từ src/speech_pipeline/manifest_analytics.py
+query = f"""
+    WITH per_spk AS (
+        SELECT
+            speaker_id,
+            ANY_VALUE(region) AS region,
+            COUNT(*) AS utterances,
+            ROUND(SUM(duration_sec), 2) AS total_sec,
+            ROUND(AVG(duration_sec), 2) AS avg_dur_sec,
+            ROUND(AVG(LENGTH(transcript) / NULLIF(duration_sec, 0.0)), 2) AS avg_cps
+        FROM {source}
+        GROUP BY speaker_id
+    )
+    SELECT
+        speaker_id, region, utterances, total_sec,
+        ROUND(100.0 * total_sec / NULLIF(SUM(total_sec) OVER (), 0.0), 2) AS share_pct,
+        avg_dur_sec, avg_cps
+    FROM per_spk
+    ORDER BY total_sec DESC, speaker_id
+"""
+```
+
+Điểm kỹ thuật đáng chú ý:
+- `NULLIF(duration_sec, 0.0)` bảo vệ phép chia khỏi lỗi chia cho 0 nếu một bản ghi hỏng mang `duration_sec = 0.0`.
+- `SUM(total_sec) OVER ()` (cửa sổ rỗng `OVER ()`) cộng tổng toàn bộ 8 hàng trong CTE `per_spk` để tính phần trăm đóng góp ngay trong một truy vấn.
+- **Lưu ý độ chính xác làm tròn:** do `ROUND(..., 2)` được áp dụng cho từng speaker, tổng cột `share_pct` có thể lệch `±0.01%` quanh `100.00%` (trong bộ kiểm thử ta assert `99.5 <= sum <= 100.5`).
+
+## 4. Thực nghiệm chạy thật
+
+### 4.1 Tỷ trọng thời lượng theo Speaker
 
 ```{python}
 from speech_pipeline.manifest_analytics import (
@@ -61,7 +98,9 @@ for r in spk_rows:
     )
 ```
 
-### 3.2 Trực quan hóa Thời lượng theo Speaker & Phân phối CPS
+**Điều cần quan sát:** `spk_02` có `avg_cps = 34.18` — cao bất thường so với 7 speaker còn lại (~15–26 CPS) vì `spk_02` đang chứa đúng bản ghi `misaligned_fast` (`utt_046`, 115 CPS)!
+
+### 4.2 Trực quan hóa Thời lượng Speaker & Biểu đồ phân tán Duration vs Transcript Length
 
 ```{python}
 import json
@@ -79,12 +118,11 @@ fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.0))
 spks = [r["speaker_id"] for r in spk_rows]
 totals = [r["total_sec"] for r in spk_rows]
 bars = ax1.bar(spks, totals, color="#0d6efd")
-ax1.set_title("Tổng thời lượng ghi âm theo Speaker (giây)")
+ax1.set_title("Tổng thời lượng theo Speaker (giây)")
 ax1.set_ylabel("Thời lượng (s)")
 ax1.bar_label(bars, fmt="%.1fs", padding=3, fontsize=8)
 ax1.set_ylim(0, max(totals) * 1.18)
 
-# Scatter: Duration vs Transcript Length (highlights misalignment outliers)
 normal_d, normal_c = [], []
 out_d, out_c = [], []
 for r in raw_rows:
@@ -98,9 +136,9 @@ for r in raw_rows:
         normal_d.append(d)
         normal_c.append(c)
 
-ax2.scatter(normal_d, normal_c, alpha=0.75, label="Bình thường (5–28 CPS)", color="#198754")
-ax2.scatter(out_d, out_c, alpha=0.95, marker="x", s=70, label="Nghi lệch alignment", color="#dc3545")
-ax2.set_title("Duration vs Transcript Length (phát hiện outlier)")
+ax2.scatter(normal_d, normal_c, alpha=0.75, label="Trong dải 5–28 CPS", color="#198754")
+ax2.scatter(out_d, out_c, alpha=0.95, marker="x", s=70, label="Ngoài dải (nghi lỗi)", color="#dc3545")
+ax2.set_title("Duration vs Transcript Length (CPS outliers)")
 ax2.set_xlabel("Duration (s)")
 ax2.set_ylabel("Số ký tự transcript")
 ax2.legend(fontsize=8.5)
@@ -110,44 +148,35 @@ plt.tight_layout()
 plt.show()
 ```
 
-### 3.3 Phân nhóm độ dài (Duration Buckets) & Bắt lỗi CPS Outliers
+### 4.3 Duration Buckets, CPS Outliers & Kiểm kê nguồn thu
 
 ```{python}
+import duckdb
+
 print("=== PHÂN PHỐI DURATION BUCKETS ===")
 for b in compute_duration_buckets(manifest_path):
     print(f"  {b['bucket']:<10} | utts={b['utterances']:>2} | total={b['total_sec']:>6.2f}s")
 
-print("\n=== CÁC CẶP AUDIO–TEXT NGHI LỆCH ALIGNMENT (CPS < 5 hoặc > 28) ===")
+print("\n=== CÁC CẶP AUDIO–TEXT NGOÀI DẢI [5.0, 28.0] CPS ===")
 for o in detect_speaking_rate_outliers(manifest_path, min_cps=5.0, max_cps=28.0):
     print(
         f"  {o['utterance_id']} ({o['meta_tag']:<15}) | dur={o['duration_sec']:>4.2f}s | "
         f"chars={o['char_len']:>3} | CPS={o['chars_per_sec']:>6.2f}"
     )
-```
-
-### 3.4 Phát hiện mất cân bằng theo Nguồn thu thập (`source`) bằng SQL trực tiếp
-
-```{python}
-import duckdb
 
 escaped = str(manifest_path).replace("'", "''")
 with duckdb.connect(":memory:") as conn:
     src_summary = conn.execute(
         f"""
-        SELECT
-            source,
-            COUNT(*) AS clips,
-            ROUND(SUM(duration_sec), 2) AS total_sec,
-            MIN(sample_rate) AS min_sr,
-            MAX(sample_rate) AS max_sr,
-            MAX(channels) AS max_ch
+        SELECT source, COUNT(*) AS clips, ROUND(SUM(duration_sec), 2) AS total_sec,
+               MIN(sample_rate) AS min_sr, MAX(sample_rate) AS max_sr, MAX(channels) AS max_ch
         FROM read_json_auto('{escaped}')
         GROUP BY source
         ORDER BY total_sec DESC
         """
     ).fetchall()
 
-print("=== TỔNG QUAN THEO NGUỒN THU THẬP ===")
+print("\n=== TỔNG QUAN THEO NGUỒN THU THẬP ===")
 for row in src_summary:
     print(
         f"  {row[0]:<18} | clips={row[1]:>2} | dur={row[2]:>5.2f}s | "
@@ -155,21 +184,45 @@ for row in src_summary:
     )
 ```
 
+**Điều cần quan sát:**
+- Hãy nhìn kỹ `utt_048 (nfd_unicode)`: dù câu nói hoàn toàn bình thường, nó bị gắn cờ **`CPS = 36.43` (`chars = 102`)**! Lý do là transcript của `utt_048` ở dạng **Unicode NFD**, khiến dấu thanh tách rời làm `LENGTH()` tăng từ **78** (NFC) lên **102** (NFD) — tăng hơn 30% giả tạo! Đây là minh chứng trực tiếp cho bài học ở Module 05.
+- Cột `max_ch` làm lộ ngay nguồn `podcast_44k` chứa audio stereo 2 kênh (`44100 Hz`).
+
 ::: {.callout-warning}
-## Cạm bẫy & Anti-patterns trên Production
-- **Dùng `LENGTH(transcript)` trên chuỗi chưa chuẩn hóa Unicode NFD:** Ở dạng NFD, chữ `"ệ"` tách thành 3 ký tự riêng (`e` + dấu mũ + dấu nặng), khiến phép đếm ký tự phình giả tạo và kéo lệch CPS! Hãy xem cách xử lý triệt để ở **Module 05**.
-- **Quên kiểm tra cột `channels` và `sample_rate` ở tầng manifest:** Trộn lẫn stereo 44.1 kHz với mono 16 kHz trong cùng thư mục huấn luyện gây lỗi shape tensor hoặc méo cao độ (*pitch shift*) âm thầm.
-- **Lọc CPS quá chặt cho dữ liệu có nhiều chữ số:** Chuỗi `"2026"` chỉ có 4 ký tự nhưng đọc thành `"hai nghìn không trăm hai mươi sáu"` (33 ký tự)! Nên tính CPS **sau khi đã Text Normalization**.
+## Cạm bẫy thực tế & Cách phát hiện
+- **Tính CPS trên text chưa chuẩn hóa Unicode NFC.** *Hậu quả:* loại nhầm hàng loạt bản ghi tiếng Việt sạch bị mã hóa NFD. *Cách phát hiện:* kiểm tra `transcript != unicodedata.normalize("NFC", transcript)` trước khi đo `LENGTH()`.
+- **Tính CPS trước khi mở rộng số/viết tắt.** *Hậu quả:* câu ngắn chứa năm/ngày (`"20/12/2026"`) có CPS thấp hơn thực tế đọc lên.
+- **Tin tưởng `source` đồng nhất `sample_rate`/`channels`.** *Cách phát hiện:* luôn chạy `MIN(sample_rate), MAX(sample_rate), MAX(channels)` theo từng `source`.
 :::
 
-## 4. Bài tập thực hành phân tầng
+## 5. Bài tập thực hành
 
-1. **Cơ bản:** Chạy truy vấn mục 3.4 nhưng bổ sung thêm `ROUND(AVG(duration_sec), 2) AS avg_dur` để tìm nguồn có độ dài clip ngắn nhất.
-2. **Trung bình:** Dùng DuckDB viết truy vấn kiểm tra tỷ lệ phần trăm số clip theo từng vùng miền (`north`, `central`, `south`).
-3. **Nâng cao:** Mở `src/speech_pipeline/manifest_analytics.py`, bổ sung hàm `find_speaker_imbalance_warnings(manifest_path, max_share_pct=20.0)` trả về danh sách các speaker chiếm tỷ trọng quá lớn. Kiểm chứng bằng `uv run pytest tests/test_audio_formats_and_analytics.py`.
+1. **★ Cơ bản:** Chạy truy vấn `GROUP BY region` bằng DuckDB trên `raw_manifest.jsonl` để kiểm tra phân bố thời lượng 3 miền `north`, `central`, `south`.
+   <details><summary>Gợi ý</summary>Thay `speaker_id` bằng `region` trong CTE `per_spk`.</details>
 
-## 5. Tóm tắt nhanh (Key Takeaways)
+2. **★★ Trung bình:** Chạy lại `detect_speaking_rate_outliers` sau khi chuẩn hóa `NFC` cho tất cả `transcript` trong Python. Xác nhận `utt_048` biến mất khỏi danh sách outlier.
+   <details><summary>Gợi ý</summary>78 ký tự / 2.80 giây = `27.86 CPS`, vừa nằm gọn bên trong ngưỡng `[5.0, 28.0]`.</details>
 
-- **Manifest-first SQL** bằng DuckDB giúp phát hiện nhanh mất cân bằng speaker, lệch định dạng và lỗi căn chỉnh phụ đề chỉ trong vài mili-giây mà không cần mở file audio.
-- Chỉ số **CPS (`chars/sec`)** là bộ lọc heuristic cực kỳ hiệu quả để bắt sớm cặp audio–text bị ghép sai.
-- Nên đo CPS **sau khi chuẩn hóa Unicode NFC và mở rộng số/từ viết tắt**.
+3. **★★★ Nâng cao:** Trong `src/speech_pipeline/manifest_analytics.py`, viết thêm hàm `find_speaker_imbalance_warnings(manifest_path, max_share_pct=15.0)` tái sử dụng `summarize_by_speaker` và kiểm tra xem speaker nào vượt ngưỡng trên dữ liệu mẫu.
+   <details><summary>Gợi ý</summary>`spk_03` có `share_pct = 16.04%` nên sẽ bị cảnh báo ở ngưỡng `15.0%`.</details>
+
+## 6. Câu hỏi tự kiểm tra
+
+1. Trong hàm `summarize_by_speaker`, `SUM(total_sec) OVER ()` khác `SUM(total_sec)` trong `GROUP BY` ở điểm nào?
+2. Vì sao cần dùng `NULLIF(duration_sec, 0.0)` trong mẫu số của công thức CPS?
+3. Giải thích vì sao `utt_048` (câu tiếng Việt bình thường dài 2.80s) lại có `CPS = 36.43` trong mục 4.3?
+4. Cột kiểm kê nào giúp phát hiện ngay `podcast_44k` cần bước downmix trước khi đưa vào huấn luyện mono?
+5. Kể tên 2 trường hợp mà chỉ số CPS *không* phản ánh đúng lỗi alignment dù nằm ngoài dải `[5, 28]`.
+
+<details><summary>Đáp án gợi ý</summary>
+1. `GROUP BY` nén các dòng lại thành 1 dòng/nhóm, còn `SUM(total_sec) OVER ()` tính tổng trên toàn bộ tập kết quả của CTE mà vẫn giữ nguyên 8 dòng speaker.<br>
+2. Chặn lỗi `Division by zero` nếu manifest chứa bản ghi lỗi có `duration_sec = 0`.<br>
+3. Do chuỗi ở dạng Unicode NFD (102 codepoints thay vì 78 ở NFC) làm tử số `LENGTH(transcript)` bị thổi phồng giả tạo.<br>
+4. Cột `MAX(channels)` trả về `2`.<br>
+5. Văn bản chứa nhiều chữ số/ngày/viết tắt ngắn (đọc dài hơn nhiều so với số ký tự viết), hoặc văn bản tiếng Việt dạng NFD chưa chuẩn hóa.
+</details>
+
+## 7. Tài liệu tham khảo
+
+- ⭐ **Raasveldt, M. & Mühleisen, H. (2019).** *DuckDB: an Embeddable Analytical Database*. ACM SIGMOD.
+- **Unicode Standard Annex #15** — *Unicode Normalization Forms* (NFC/NFD affecting character length).

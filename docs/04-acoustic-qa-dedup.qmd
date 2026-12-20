@@ -1,53 +1,103 @@
 ---
 title: "Module 04 — Acoustic QA & Khử trùng lặp âm thanh"
-subtitle: "SNR, Clipping, phát hiện 'Fake 24 kHz' qua Effective Bandwidth, PCM SHA-256 và 2 Profile ASR vs TTS"
+subtitle: "SNR (P90/P10), Clipping, phát hiện Fake 24 kHz qua Effective Bandwidth, PCM SHA-256 & ASR vs TTS"
 ---
+
+> **Trình độ** trung cấp–nâng cao · **Thời lượng** ~3.0 giờ (đọc + thực hành) · **Kiến thức tiên quyết** [Module 03](03-signal-prep-vad.qmd), biến đổi Fourier (FFT) cơ bản · **Môi trường** CPU (Python 3.12, `numpy`, `soundfile`)
 
 ::: {.callout-note}
 ## Mục tiêu bài học
-- Tính toán các chỉ số chất lượng âm thanh khách quan (thuần CPU, không cần GPU): **RMS dBFS**, **Clipping Ratio**, **Silence Ratio**, **Estimated SNR ($P_{90}/P_{10}$)** và **Effective Bandwidth (FFT 95% rolloff)**.
-- Bắt quả tang lỗi dữ liệu khét tiếng trong ngành Speech: **clip điện thoại 8 kHz được upsample giả mạo container 24 kHz**.
-- Hiểu vì sao phải tách **2 ngưỡng chất lượng riêng biệt (`ASR_PROFILE` vs `TTS_PROFILE`)** và khử trùng lặp waveform chính xác bằng **PCM SHA-256**.
+- Cài đặt và giải thích được 5 chỉ số chất lượng âm thanh không cần mô hình neural: **RMS dBFS**, **Clipping Ratio**, **Silence Ratio**, **Estimated SNR ($P_{90}/P_{10}$)** và **Effective Bandwidth (FFT 95% power rolloff)**.
+- Phát hiện chính xác tệp **"fake 24 kHz"** (audio điện thoại 8 kHz băng hẹp được upsample lên container 24 kHz).
+- Thiết lập **2 profile QA tách biệt** (`ASR_PROFILE` khoan dung băng hẹp/nhiễu nền vs `TTS_PROFILE` khắt khe phòng thu).
+- Khử trùng lặp âm thanh chính xác theo nội dung đã giải mã (**PCM SHA-256**) thay vì hash bytes container.
 :::
 
-## 1. Tình huống thực tế: Header ghi 24 kHz, nhưng nghe như điện thoại bàn!
+## 1. Đặt vấn đề & Động lực kỹ thuật
 
-Khi cào dữ liệu từ internet hoặc nhận dataset từ bên thứ ba, bạn kiểm tra `sf.info()` thấy toàn bộ file đều có `sample_rate = 24000 Hz`. Mừng rỡ đưa vào train TTS — nhưng mô hình sinh ra giọng đục ngầu, mất sạch âm sắc sáng!
+Metadata container (như `sample_rate = 24000` trong `sf.info()`) chỉ cho biết *độ phân giải của hộp đựng*, **không** cho biết chất lượng thật của tín hiệu bên trong:
 
-Soi phổ tần số (FFT spectrum), bạn phát hiện 20% file thực chất là bản ghi tổng đài **8 kHz** bị cắt sạch tần số trên **3.5 kHz**, sau đó bị ai đó xuất lại bằng FFmpeg thành file 24 kHz! Nếu chỉ nhìn metadata header, bạn **không bao giờ** phát hiện ra cái bẫy này.
+- Một tệp điện thoại 8 kHz (chuẩn ITU-T G.711, băng thông hiệu dụng dưới 3.4 kHz) được resample lên 24 kHz vẫn báo header `24000 Hz`, nhưng vùng phổ 4–12 kHz hoàn toàn trống rỗng.
+- Một tệp bị overdrive gain khi thu vẫn báo `24000 Hz` và độ dài hợp lệ, nhưng đỉnh sóng bị cắt bằng (`|x| >= 0.99`) gây méo phi tuyến.
+- Hai bản ghi trùng hệt nội dung âm thanh nhưng lưu ở hai container khác nhau (`.wav` vs `.flac`) có file-hash khác nhau, nhưng **PCM SHA-256** lại trùng khớp hoàn toàn.
 
-## 2. Bản chất kỹ thuật: Chỉ số Acoustic QA & Effective Bandwidth
+## 2. Bản chất kỹ thuật: Các chỉ số Acoustic QA & 2 Profile ASR vs TTS
 
 ```{mermaid}
 flowchart TD
-    In["Raw Audio Corpus (48 clips)"] --> M["Đo Acoustic Metrics:<br/>RMS, Clipping, Silence, SNR, Bandwidth, PCM SHA-256"]
-    M --> P1["ASR_PROFILE (lenient)<br/>sr>=8k, SNR>=8 dB, bw>=2.8 kHz"]
-    M --> P2["TTS_PROFILE (studio strict)<br/>sr>=22.05k, SNR>=20 dB, bw>=5.5 kHz"]
-    P1 --> D1["PCM SHA-256 Dedup + CPS Check"]
-    P2 --> D2["PCM SHA-256 Dedup + CPS Check"]
-    D1 --> O1["ASR Dataset (rộng, bền nhiễu)"]
-    D2 --> O2["TTS Dataset (sạch, chuẩn phòng thu)"]
+    In["Raw Corpus (48 clips)"] --> M["Đo Acoustic Metrics:<br/>ch, sr, dur, RMS, Clipping, Silence, SNR, BW 95%, PCM SHA-256"]
+    M --> P1["ASR_PROFILE (lenient)<br/>mono, sr>=8k, SNR>=8 dB, bw>=1.8 kHz"]
+    M --> P2["TTS_PROFILE (studio strict)<br/>mono, sr>=22.05k, SNR>=20 dB, bw>=5.5 kHz, clip<=0.5%"]
+    P1 --> D1["PCM SHA-256 Dedup + CPS [4, 30]"]
+    P2 --> D2["PCM SHA-256 Dedup + CPS [6, 28]"]
+    D1 --> O1["ASR Track (giữ lại cả telephony)"]
+    D2 --> O2["TTS Track (loại fake 24k, noisy, clipped)"]
 ```
 
-### 2.1 Hai công thức quan trọng nhất
+### 2.1 Hai công thức cốt lõi
 
-1. **Ước lượng SNR không cần tham chiếu (`frame-energy SNR`):**
-   Lấy năng lượng các khung 25 ms, dùng phân vị thứ 90 ($E_{90}$) đại diện cho tiếng nói và phân vị thứ 10 ($E_{10}$) đại diện cho nền nhiễu:
+1. **Ước lượng SNR không tham chiếu từ năng lượng khung 25 ms:**
+   Đổi `frame_db` về thang công suất tuyến tính $P = 10^{L_{\text{dBFS}} / 10}$, lấy phân vị thứ 90 đại diện mức tiếng nói và phân vị thứ 10 đại diện nền nhiễu:
    $$
-   \widehat{\text{SNR}}_{\text{dB}} = 10 \log_{10}\!\left(\frac{E_{90}}{\max(E_{10}, 10^{-12})}\right)
+   \widehat{\text{SNR}}_{\text{dB}} = 10 \log_{10}\!\left(\frac{P_{90}}{\max(P_{10}, 10^{-12})}\right)
    $$
-2. **Băng thông hiệu dụng (`Effective Bandwidth`):**
-   Tính phổ công suất FFT $|X(f)|^2$, tìm tần số $f_{95}$ mà dưới đó chứa **95% tổng năng lượng**:
-   - Audio **24 kHz thật** có năng lượng trải lên tới ~6–9 kHz.
-   - Audio **"fake 24 kHz"** (gốc 8 kHz upsampled) có $f_{95} < 3.6\text{ kHz}$ — lộ tẩy ngay lập tức!
+   *Giới hạn cần biết:* nếu clip bị cắt sát 100% tiếng nói (không còn khoảng lặng nền nào), $P_{10}$ sẽ cao và làm SNR ước lượng thấp hơn thực tế; ngược lại với clip im lặng hoàn toàn (`near_silent`), $P_{90} \approx P_{10}$ nên $\widehat{\text{SNR}} \approx 0\text{–}1\text{ dB}$.
+2. **Effective Bandwidth (tần số rolloff 95% công suất FFT):**
+   Áp cửa sổ Hann lên tín hiệu mono, tính phổ công suất thực $|X(f_k)|^2$ qua `np.fft.rfft`, tìm tần số nhỏ nhất $f_{95}$ thỏa:
+   $$
+   \frac{\sum_{f_k \le f_{95}} |X(f_k)|^2}{\sum_{\text{all } k} |X(f_k)|^2} \ge 0.95
+   $$
+   Audio studio có thành phần tần số cao thực sự trải rộng lên trên `5.5 kHz`; audio upsample từ 8 kHz (low-pass 3.3 kHz) có $f_{95} < 3.3\text{ kHz}$ dù header là `24000 Hz`.
 
-### 2.2 Tại sao dedup âm thanh phải băm PCM chứ không băm bytes file?
+### 2.2 Tại sao `ASR_PROFILE` và `TTS_PROFILE` phải khác nhau?
 
-Hai file có cùng nội dung âm thanh nhưng một file là `.wav`, một file là `.flac` (hoặc khác header metadata) sẽ có **file hash khác nhau**, nhưng **PCM SHA-256** (băm dãy mẫu `int16` mono đã giải mã) sẽ **trùng khớp 100%**.
+| Ngưỡng | `ASR_PROFILE` | `TTS_PROFILE` | Lý do |
+| --- | ---: | ---: | --- |
+| `require_mono` | `True` | `True` | Chặn stereo trước khi standardize |
+| `min_sr` | `8000 Hz` | `22050 Hz` | ASR phục vụ cả tổng đài; TTS cần băng thông rộng |
+| `min_snr_db` | `8.0 dB` | `20.0 dB` | ASR cần bền với nhiễu; TTS cần sạch nền |
+| `max_clipping_ratio` | `0.02` (2%) | `0.005` (0.5%) | TTS nhạy hơn nhiều với méo đỉnh |
+| `min_bandwidth_hz` | `1800 Hz` | `5500 Hz` | ASR chấp nhận telephony; TTS loại `fake_24k` |
+| `min_duration_sec` | `0.5 s` | `1.2 s` | Lọc mảnh vỡ ngắn |
+| `[min_cps, max_cps]` | `[4.0, 30.0]` | `[6.0, 28.0]` | Kiểm tra căn chỉnh audio–text |
 
-## 3. Thực hành từng bước: Bắt Fake 24 kHz & So sánh Phễu ASR vs TTS
+## 3. Giải phẫu mã nguồn (Code Walkthrough)
 
-### 3.1 Đo và so sánh phổ năng lượng giữa `clean_studio` vs `fake_24k` vs `clipped`
+```python
+# Trích từ src/speech_pipeline/acoustic_qa.py
+def compute_effective_bandwidth_hz(audio: np.ndarray, sr: int, rolloff: float = 0.95) -> float:
+    """Return the frequency (Hz) below which ``rolloff`` of cumulative spectral power lies."""
+    mono = to_mono(audio)
+    if mono.size < 64 or sr <= 0:
+        return 0.0
+    windowed = mono * np.hanning(mono.size).astype(np.float32)
+    spectrum = np.abs(np.fft.rfft(windowed)) ** 2
+    total_power = float(np.sum(spectrum))
+    if total_power <= 1e-18:
+        return 0.0
+    freqs = np.fft.rfftfreq(mono.size, d=1.0 / sr)
+    cdf = np.cumsum(spectrum) / total_power
+    idx = int(np.searchsorted(cdf, rolloff))
+    idx = min(idx, freqs.size - 1)
+    return round(float(freqs[idx]), 1)
+```
+
+```python
+# Trích từ src/speech_pipeline/acoustic_qa.py
+def compute_pcm_sha256(audio: np.ndarray) -> str:
+    """Hash quantized int16 mono PCM samples for exact waveform deduplication."""
+    mono = to_mono(audio)
+    pcm16 = np.clip(np.round(mono * 32767.0), -32768, 32767).astype("<i2")
+    return hashlib.sha256(pcm16.tobytes()).hexdigest()
+```
+
+Chi tiết đáng lưu ý:
+- `np.hanning` giảm hiện tượng rò rỉ phổ (*spectral leakage*) tại hai đầu tệp khi tính FFT.
+- `astype("<i2")` ép định dạng little-endian `int16` cố định, đảm bảo **PCM SHA-256** giống nhau giữa các máy khác endianness.
+
+## 4. Thực nghiệm chạy thật
+
+### 4.1 Đo lường đại diện từng nhóm bất thường trong 48 clips mẫu
 
 ```{python}
 import json
@@ -71,7 +121,7 @@ for rec in manifest:
     m = measure_acoustic_quality(audio, sr, channels=ch)
     measured.append({**rec, "metrics": m})
 
-print("Mẫu đo lường theo từng loại bất thường:")
+print("Mẫu đo lường đại diện theo từng nhãn meta_tag:")
 seen_tags = set()
 for item in measured:
     tag = item["meta_tag"]
@@ -80,13 +130,17 @@ for item in measured:
     seen_tags.add(tag)
     m = item["metrics"]
     print(
-        f"  {tag:<16} | sr={m.sample_rate:>5} | rms={m.rms_dbfs:>6.2f} dB | "
+        f"  {tag:<16} | sr={m.sample_rate:>5} | ch={m.channels} | rms={m.rms_dbfs:>6.2f} dB | "
         f"clip={m.clipping_ratio:.4f} | snr={m.estimated_snr_db:>5.1f} dB | "
         f"bw={m.effective_bandwidth_hz:>6.1f} Hz"
     )
 ```
 
-### 3.2 Trực quan hóa Bản đồ Chất lượng (`SNR vs Effective Bandwidth`) & Phễu ASR vs TTS
+**Điều cần quan sát:**
+- `fake_24k` có `sr=24000` và `snr=43.7 dB` (rất sạch!) nhưng `bw = 2403.9 Hz` — thấp hơn rõ rệt so với `clean_studio` (`bw = 6928.0 Hz`).
+- `near_silent` có `bw = 11439.5 Hz` cao bất thường vì tín hiệu toàn **nhiễu trắng Gaussian trải phẳng toàn dải Nyquist** (`0–12 kHz`) — minh chứng rằng không được chỉ dùng 1 chỉ số đơn lẻ mà phải kiểm tra kết hợp `rms_dbfs` (`-60.04 dB`) và `snr_db` (`0.8 dB`).
+
+### 4.2 Trực quan hóa Bản đồ Acoustic QA & Phễu lọc kép ASR vs TTS
 
 ```{python}
 import matplotlib.pyplot as plt
@@ -98,7 +152,6 @@ tts_kept, tts_stats = curate_speech_corpus(manifest, data_dir, TTS_PROFILE)
 
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.2))
 
-# Scatter: SNR vs Bandwidth colored by category
 tag_style = {
     "clean_studio": ("#198754", "o", "Clean Studio 24k"),
     "asr_noisy": ("#fd7e14", "s", "ASR Noisy 16k"),
@@ -118,15 +171,14 @@ for tag, (color, marker, label) in tag_style.items():
         alpha=0.85,
     )
 
-ax1.axhline(TTS_PROFILE.min_bandwidth_hz, color="#0d6efd", linestyle="--", linewidth=1.1, label="TTS min BW")
-ax1.axvline(TTS_PROFILE.min_snr_db, color="#0d6efd", linestyle=":", linewidth=1.2, label="TTS min SNR")
+ax1.axhline(TTS_PROFILE.min_bandwidth_hz, color="#0d6efd", linestyle="--", linewidth=1.1, label="TTS min BW (5.5k)")
+ax1.axvline(TTS_PROFILE.min_snr_db, color="#0d6efd", linestyle=":", linewidth=1.2, label="TTS min SNR (20 dB)")
 ax1.set_title("Bản đồ Acoustic QA: SNR vs Effective Bandwidth")
 ax1.set_xlabel("Estimated SNR (dB)")
 ax1.set_ylabel("Effective Bandwidth 95% (Hz)")
 ax1.legend(fontsize=7.2, loc="upper left")
 ax1.grid(alpha=0.25)
 
-# Bar comparison: ASR vs TTS funnel
 stages = ["Input", "Sau Acoustic QA", "Sau PCM Dedup", "Sau CPS Check"]
 asr_vals = [
     asr_stats["input_count"],
@@ -147,7 +199,7 @@ b2 = ax2.bar([i + w / 2 for i in x], tts_vals, width=w, label="TTS Profile", col
 ax2.set_xticks(list(x))
 ax2.set_xticklabels(stages, rotation=12)
 ax2.set_ylabel("Số clip còn lại")
-ax2.set_title("So sánh Phễu lọc: ASR (lenient) vs TTS (strict)")
+ax2.set_title("Phễu lọc kép: ASR (lenient) vs TTS (strict)")
 ax2.bar_label(b1, padding=2, fontsize=8)
 ax2.bar_label(b2, padding=2, fontsize=8)
 ax2.set_ylim(0, max(asr_vals) * 1.18)
@@ -155,11 +207,7 @@ ax2.legend()
 
 plt.tight_layout()
 plt.show()
-```
 
-### 3.3 In chi tiết lý do bị loại ở từng Track
-
-```{python}
 for stats in (asr_stats, tts_stats):
     print(f"=== TRACK {stats['profile'].upper()} ===")
     print(
@@ -167,24 +215,49 @@ for stats in (asr_stats, tts_stats):
         f"({stats['retention_rate_pct']}%) | total={stats['total_duration_sec']}s"
     )
     print(f"  Lý do loại: {stats['reject_reasons']}")
-    print(f"  Audio dup loại bỏ: {stats['audio_dup_removed']}")
+    print(f"  PCM dup loại bỏ: {stats['audio_dup_removed']}")
 ```
 
+**Điều cần quan sát:**
+- **`ASR_PROFILE` giữ `38/48` clips (`122.37s`)**: chấp nhận cả 8 clip `asr_noisy` và 3 clip telephony `fake_24k` (`narrow_bandwidth: 0`!).
+- **`TTS_PROFILE` giữ `23/48` clips (`74.96s`)**: loại sạch `low_sample_rate: 8`, `narrow_bandwidth: 4` (3 `fake_24k` + 1 clip biên thấp), `clipped: 3`, `near_silent: 2`, `too_short: 1`, `non_mono: 1`, `alignment_outlier: 3`, và `audio_dup_removed: 3`.
+
 ::: {.callout-warning}
-## Cạm bẫy & Anti-patterns trên Production
-- **Dùng chung 1 bộ ngưỡng QA cho cả ASR và TTS:** Hoặc TTS bị dính đầy file nhiễu/fake-24k (giọng tổng hợp tệ), hoặc ASR mất sạch dữ liệu môi trường thực tế (không chịu nổi tiếng ồn ngoài đời!).
-- **Đánh giá SNR bằng `P90/P10` khi file không có khoảng lặng nào:** Nếu clip bị cắt sát 100% tiếng nói (không có khung nền nào), `P10` sẽ cao và làm SNR ước lượng *thấp giả tạo*. Trên production nên kết hợp thêm mô hình ước lượng MOS/SNR như **DNSMOS / NISQA / WV-MOS**.
-- **Quên kiểm tra clipping sau khi gain boost:** Luôn đo `clipping_ratio` trên audio *gốc*, trước khi thực hiện bất kỳ thao tác chuẩn hóa âm lượng nào.
+## Cạm bẫy thực tế & Cách phát hiện
+- **Dùng chỉ số đơn lẻ `effective_bandwidth_hz` mà quên `rms_dbfs`/`snr_db`.** *Cách phát hiện:* xem điểm `near_silent` ở mục 4.1 (`bw = 11439.5 Hz` vì nhiễu trắng phủ đều phổ!).
+- **Dùng `P90/P10` thay thế hoàn toàn mô hình chất lượng cảm nhận.** *Giới hạn:* tiếng vang phòng (*reverb*) hay giọng méo nén MP3 không lộ hết qua `P90/P10`. Production nên bổ sung các chỉ số không tham chiếu học máy như **DNSMOS** (Reddy et al., 2021) hoặc **NISQA** (Mittag et al., 2021).
+- **Lọc `mono` ở bước schema nhưng không lọc ở bước QA.** *Hậu quả:* lệch số lượng `output_count` giữa hai giai đoạn. Trong repo này, `require_mono=True` được bật ngay trong `QualityProfile` để đồng bộ.
 :::
 
-## 4. Bài tập thực hành phân tầng
+## 5. Bài tập thực hành
 
-1. **Cơ bản:** Chạy `uv run python labs/lab04_asr_vs_tts_curation.py` và đối chiếu số lượng clip bị loại vì `narrow_bandwidth`, `clipped` và `near_silent`.
-2. **Trung bình:** Kiểm tra 3 clip có `meta_tag == "fake_24k"` — in `sample_rate` (header) và `effective_bandwidth_hz` (đo thực tế) cạnh nhau để chứng minh sự giả mạo tần số.
-3. **Nâng cao:** Viết thêm một hàm **near-duplicate audio fingerprint** đơn giản (băm chuỗi năng lượng khung RMS theo thời gian) để phát hiện 2 clip giống nhau nhưng bị lệch âm lượng nhẹ. Kiểm chứng bằng `uv run pytest tests/test_signal_and_acoustic_qa.py`.
+1. **★ Cơ bản:** Chạy `uv run python labs/lab04_asr_vs_tts_curation.py` và kiểm chứng `ASR` có `narrow_bandwidth` không xuất hiện, còn `TTS` có `narrow_bandwidth >= 3`.
+   <details><summary>Gợi ý</summary>Kiểm tra khóa `'narrow_bandwidth'` trong từ điển `reject_reasons` in ra.</details>
 
-## 5. Tóm tắt nhanh (Key Takeaways)
+2. **★★ Trung bình:** Chuyển 1 clip `clean_studio` sang tệp `.wav` trong thư mục tạm rồi so sánh `compute_pcm_sha256` giữa bản `.flac` gốc và bản `.wav` mới ghi.
+   <details><summary>Gợi ý</summary>Do FLAC là lossless, hai mã băm PCM SHA-256 phải trùng khớp 100% dù hash tệp nhị phân khác nhau.</details>
 
-- **Effective Bandwidth (FFT 95%)** là chốt chặn bắt buộc để loại bỏ file **fake 24 kHz** upsampled từ điện thoại 8 kHz.
-- **ASR** và **TTS** cần 2 `QualityProfile` hoàn toàn khác nhau — không nên gộp chung một ngưỡng lọc.
-- **PCM SHA-256** khử trùng lặp âm thanh chính xác ngay cả khi 2 file nằm ở 2 container/định dạng khác nhau.
+3. **★★★ Nâng cao:** In chi tiết `utterance_id` của toàn bộ clip bị `TTS_PROFILE` gắn cờ `narrow_bandwidth` (chú ý xem clip thứ 4 ngoài 3 `fake_24k` là clip nào) và giải thích lý do.
+   <details><summary>Gợi ý</summary>Chạy `check_acoustic_profile(m, TTS_PROFILE)` cho tất cả 48 clip và in `(rec["utterance_id"], rec["meta_tag"], m.effective_bandwidth_hz)` khi `reason == "narrow_bandwidth"`.</details>
+
+## 6. Câu hỏi tự kiểm tra
+
+1. Vì sao một tệp có `sample_rate = 24000` trong header `sf.info()` vẫn có thể là audio điện thoại chất lượng thấp?
+2. Trong thực nghiệm mục 4.1, vì sao clip `near_silent` lại có `effective_bandwidth_hz` cao hơn cả `clean_studio`?
+3. Lợi thế của `compute_pcm_sha256` so với băm trực tiếp file bytes là gì?
+4. Vì sao `ASR_PROFILE` và `TTS_PROFILE` đặt ngưỡng `min_bandwidth_hz` khác nhau (`1800` vs `5500`)?
+5. Kể tên hai mô hình chất lượng âm thanh không tham chiếu (non-intrusive) thường bổ sung trong production speech curation.
+
+<details><summary>Đáp án gợi ý</summary>
+1. Vì người xuất file có thể đã upsample audio 8 kHz (đã mất hết năng lượng trên 4 kHz) lên container 24 kHz.<br>
+2. Vì `near_silent` chủ yếu là nhiễu trắng Gaussian trải phẳng toàn bộ phổ 0–12 kHz, nên mốc 95% công suất nằm gần 11.4 kHz.<br>
+3. Nhận diện được âm thanh trùng lặp dù hai tệp khác định dạng/container (WAV vs FLAC) hoặc khác metadata header.<br>
+4. ASR vẫn cần học và phục vụ âm thanh điện thoại băng hẹp (G.711, 8 kHz), trong khi TTS studio cần phổ tần rộng đầy đủ.<br>
+5. **DNSMOS** (Reddy et al., 2021) và **NISQA** (Mittag et al., 2021).
+</details>
+
+## 7. Tài liệu tham khảo
+
+- ⭐ **ITU-T Recommendation G.711** — Đặc tả mã hóa thoại PSTN băng hẹp 8 kHz.
+- ⭐ **Reddy, C. K. A., Gopal, V. & Cutler, R. (2021).** *DNSMOS: A Non-Intrusive Perceptual Objective Speech Quality Metric*. ICASSP.
+- **Mittag, G. et al. (2021).** *NISQA: A Deep CNN-Self-Attention Model for Multidimensional Speech Quality Prediction*. Interspeech.

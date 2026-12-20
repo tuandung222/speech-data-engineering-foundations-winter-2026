@@ -12,7 +12,7 @@ format:
 ## 1. Tại sao pipeline Text không dùng thẳng cho Speech được?
 
 - Âm thanh có thêm chiều vật lý: **sample rate, bandwidth, SNR, clipping, silence**.
-- **500,000 file `.wav` rời** làm GPU chờ I/O 70% thời gian.
+- **Hàng trăm nghìn file `.wav` rời** gây nghẽn metadata lookup & random seek I/O trên S3/NFS.
 - Chia ngẫu nhiên theo câu gây **speaker leakage** nghiêm trọng.
 - **ASR** và **TTS** đòi hỏi hai chuẩn dữ liệu *trái ngược nhau*.
 
@@ -35,7 +35,8 @@ $$
 f_s \ge 2 \cdot f_{\max}, \qquad \text{Bytes/s} = f_s \times \frac{\text{bit\_depth}}{8} \times \text{channels}
 $$
 
-- **1,000 giờ** 24 kHz mono 16-bit: **~161 GB WAV** vs **~80 GB FLAC**.
+- **1,000 giờ** 24 kHz mono 16-bit PCM WAV: **`172.8 GB`** (thập phân) / **`160.93 GiB`** (nhị phân).
+- FLAC nén lossless giảm dung lượng tùy độ phức tạp phổ và tỷ lệ khoảng lặng.
 - `sf.info()` đọc metadata header cực nhanh mà **không cần decode waveform**.
 
 ## 4. Giải pháp cho bài toán Small Files: FLAC + WebDataset
@@ -53,10 +54,10 @@ flowchart LR
 
 - Kiểm tra **mất cân bằng speaker** bằng Window Function `SUM(total_sec) OVER ()`.
 - Chia **Duration Buckets** (`<1s`, `1–3s`, `3–6s`, `>6s`).
-- Bắt lỗi lệch phụ đề bằng tốc độ nói:
-  $$\text{CPS} = \frac{\text{len}(\text{transcript})}{\text{duration\_sec}} \notin [5, 28]$$
+- Bắt lỗi lệch phụ đề bằng tốc độ nói (ngưỡng `ASR_PROFILE`: `[4.0, 30.0]`, `TTS_PROFILE`: `[6.0, 28.0]`):
+  $$\text{CPS} = \frac{\text{len}(\text{transcript})}{\text{duration\_sec}}$$
 
-## 6. Bộ dữ liệu mẫu tích hợp (< 2 MB, deterministic)
+## 6. Bộ dữ liệu mẫu tích hợp (~4.7 MB, deterministic)
 
 - 24 clip **clean studio 24 kHz** (8 speakers, 3 vùng miền)
 - 8 clip **ASR noisy 16 kHz**

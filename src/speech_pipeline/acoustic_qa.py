@@ -42,6 +42,7 @@ class QualityProfile:
     max_silence_ratio: float
     min_snr_db: float
     min_bandwidth_hz: float
+    require_mono: bool = True
     min_cps: float = 4.0
     max_cps: float = 32.0
 
@@ -55,7 +56,8 @@ ASR_PROFILE = QualityProfile(
     max_clipping_ratio=0.02,
     max_silence_ratio=0.75,
     min_snr_db=8.0,
-    min_bandwidth_hz=2800.0,
+    min_bandwidth_hz=1800.0,
+    require_mono=True,
     min_cps=4.0,
     max_cps=30.0,
 )
@@ -70,6 +72,7 @@ TTS_PROFILE = QualityProfile(
     max_silence_ratio=0.50,
     min_snr_db=20.0,
     min_bandwidth_hz=5500.0,
+    require_mono=True,
     min_cps=6.0,
     max_cps=28.0,
 )
@@ -137,6 +140,8 @@ def measure_acoustic_quality(
 
 def check_acoustic_profile(metrics: AcousticMetrics, profile: QualityProfile) -> tuple[bool, str]:
     """Evaluate measured metrics against a ``QualityProfile`` and return ``(passed, reason)``."""
+    if profile.require_mono and metrics.channels != 1:
+        return False, "non_mono"
     if metrics.sample_rate < profile.min_sr:
         return False, "low_sample_rate"
     if metrics.duration_sec < profile.min_duration_sec:

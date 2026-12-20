@@ -1,45 +1,95 @@
 ---
 title: "Module 07 — Duration Bucketing & Incremental Catalog Sync"
-subtitle: "Tối ưu hiệu suất GPU bằng giảm Padding Waste và đồng bộ Speech Catalog theo ACID transaction"
+subtitle: "Giảm Padding Waste trên mini-batch âm thanh và đồng bộ Speech Catalog nguyên tử bằng DuckDB ACID"
 ---
+
+> **Trình độ** trung cấp–nâng cao · **Thời lượng** ~2.5 giờ (đọc + thực hành) · **Kiến thức tiên quyết** [Module 02](02-manifest-duckdb-sql.qmd), [Module 06](06-schemas-speaker-splits.qmd) · **Môi trường** CPU (Python 3.12, `duckdb`, `matplotlib`)
 
 ::: {.callout-note}
 ## Mục tiêu bài học
-- Hiểu vì sao **naive shuffled batching** lãng phí rất nhiều FLOPs của GPU cho vùng đệm toàn số 0 (*padding waste*).
-- Mô phỏng định lượng mức tiết kiệm thời lượng tính toán khi chuyển sang **Duration-Bucketed Dynamic Frame-Budget Batching**.
-- Triển khai **`DuckDBSpeechCatalog`** đồng bộ tăng dần 4 trạng thái (`added`, `modified`, `deleted`, `unchanged`) dựa trên `(audio_sha256, text_sha256, split)` trong **ACID transaction**.
+- Tính chính xác **Padding Waste (%)** của hai chiến lược gom batch: *naive fixed-size shuffled batching* và *duration-bucketed dynamic frame-budget batching*.
+- Phân tích sự đánh đổi giữa số lượng batch và tỷ lệ đệm khi thay đổi ngân sách khung `max_batch_sec` (`12s`, `24s`, `48s`, `96s`).
+- Vận hành **`DuckDBSpeechCatalog`** đồng bộ tăng dần 4 trạng thái (`added`, `modified`, `deleted`, `unchanged`) dựa trên bộ khóa `(audio_sha256, text_sha256, split)` trong một **ACID transaction**.
 :::
 
-## 1. Tình huống thực tế: Đốt 45% tiền thuê GPU chỉ để nhân ma trận với số 0
+## 1. Đặt vấn đề & Động lực kỹ thuật
 
-Trong mạng nơ-ron xử lý chuỗi âm thanh (Whisper, Conformer, FastSpeech/Flow-Matching TTS), mọi mẫu trong cùng một mini-batch đều phải đệm (`pad`) tới độ dài của **mẫu dài nhất trong batch**:
-
-$$
-\text{Padded Batch Time} = \max_{i \in B}(d_i) \times |B|
-$$
+Trong huấn luyện các kiến trúc chuỗi âm thanh (Whisper, Conformer, FastSpeech, Flow-Matching TTS), tensor đầu vào của một mini-batch $B$ bắt buộc phải đệm (`pad`) toàn bộ mẫu về độ dài của **mẫu dài nhất trong batch**:
 
 $$
-\text{Padding Waste (\%)} = 100\% \times \frac{\sum_{B} \big(\max_{i \in B}(d_i) \cdot |B| - \sum_{i \in B} d_i\big)}{\sum_{B} \max_{i \in B}(d_i) \cdot |B|}
+T_{\text{padded}}(B) = \left(\max_{i \in B} d_i\right) \times |B|
 $$
 
-Nếu bạn xáo trộn ngẫu nhiên 1 clip dài `1.2s` chung batch với 1 clip dài `12.0s`, cả 7 clip ngắn kia bị đệm tới `12.0s` — gần **một nửa** chi phí GPU bị vứt đi cho padding!
+Tổng thời lượng tính toán đệm vô ích (*Padding Waste*) trên tập dữ liệu được định nghĩa chính xác là:
 
-## 2. Bản chất kỹ thuật: Duration Bucketing & Incremental Speech Catalog
+$$
+\text{Padding Waste (\%)} = 100\% \times \frac{\sum_{B} \left(\max_{i \in B} d_i \cdot |B| - \sum_{i \in B} d_i\right)}{\sum_{B} \max_{i \in B} d_i \cdot |B|}
+$$
+
+Song song với bài toán hiệu suất batching, một kho dữ liệu speech trong thực tế liên tục thay đổi ở cả **hai phía dữ liệu** lẫn **chính sách lưu giữ**:
+- Annotator **sửa lỗi chính tả transcript** → waveform không đổi (`audio_sha256` giữ nguyên) nhưng **`text_sha256` thay đổi**.
+- Chủ sở hữu giọng nói **yêu cầu xóa dữ liệu** → phải xóa bản ghi khỏi Catalog/shards chứ không chỉ `UPSERT` thêm mới.
+
+## 2. Bản chất kỹ thuật: Dynamic Frame-Budget Bucketing & ACID Sync
 
 ```{mermaid}
 flowchart LR
-    Raw["Utterances<br/>(độ dài hỗn loạn 0.5s – 15s)"] --> Sort["Sắp xếp theo duration_sec<br/>(thêm nhiễu nhẹ mỗi epoch)"]
-    Sort --> Budget["Gom batch theo ngân sách khung<br/>max(batch) * len(batch) <= max_batch_sec"]
-    Budget --> GPU["Giảm mạnh Padding Waste<br/>& ổn định VRAM GPU"]
+    Raw["Utterances<br/>(độ dài hỗn loạn 0.8s – 12.5s)"] --> Sort["1. Sắp xếp theo duration_sec"]
+    Sort --> Budget["2. Gom batch theo ngân sách<br/>max(batch) * len(batch) <= max_batch_sec"]
+    Budget --> Pad["Giảm Padding Waste<br/>(trên bộ 80 clip: 58.07% → 5.71%)"]
 ```
 
-Song song đó, một kho dữ liệu speech sống liên tục cập nhật theo tuần: thêm buổi thu mới, **sửa lỗi chính tả transcript** (audio giữ nguyên nhưng `text_sha256` đổi!), hoặc **gỡ bỏ clip** người dùng yêu cầu xóa (GDPR / bản quyền). **`DuckDBSpeechCatalog`** quản lý vòng đời 4 trạng thái đó trong một transaction nguyên tử.
+Trong `simulate_padding_efficiency()`, thay vì ép cứng `batch_size = 8` bất kể clip dài hay ngắn, bộ gom batch giới hạn theo **tổng giây đã đệm trong batch** (`max_batch_sec`): batch chứa clip ngắn sẽ gom nhiều mẫu hơn, batch chứa clip dài sẽ tự động co lại để giữ ổn định bộ nhớ VRAM GPU.
 
-## 3. Thực hành từng bước: Mô phỏng Padding Waste & ACID Catalog Sync
+Với `DuckDBSpeechCatalog`, mỗi lần `sync_records()` thực hiện:
+1. Đọc snapshot hiện có `(utterance_id -> (audio_sha256, text_sha256, split))`.
+2. Mở **`BEGIN TRANSACTION`**.
+3. `DELETE` những `utterance_id` có trong DB nhưng biến mất khỏi nguồn mới.
+4. `INSERT ... ON CONFLICT (utterance_id) DO UPDATE` chỉ cho bản ghi `added` hoặc `modified` (bỏ qua hoàn toàn bản ghi `unchanged`).
+5. **`COMMIT`** — nếu có ngoại lệ giữa chừng, **`ROLLBACK`** bảo toàn trạng thái nhất quán trước đó.
 
-### 3.1 So sánh Naive Shuffled Batching vs Duration-Bucketed Batching
+## 3. Giải phẫu mã nguồn (Code Walkthrough)
 
-Ta thử trên một phân phối độ dài thực tế đa dạng (clip ngắn 0.8s đến clip dài 12.5s) để thấy rõ sức mạnh của duration bucketing:
+```python
+# Trích từ src/speech_pipeline/bucketing_sync.py
+    # Length-sorted dynamic frame-budget batching (bucketed by duration)
+    sorted_durs = sorted(durations)
+    bucket_batches: list[list[float]] = []
+    cur: list[float] = []
+    for d in sorted_durs:
+        projected = max(cur + [d]) * (len(cur) + 1)
+        if cur and projected > max_batch_sec:
+            bucket_batches.append(cur)
+            cur = [d]
+        else:
+            cur.append(d)
+    if cur:
+        bucket_batches.append(cur)
+```
+
+```python
+# Trích từ src/speech_pipeline/bucketing_sync.py
+                for utt_id, rec in sorted(incoming.items()):
+                    a_hash = str(rec["pcm_sha256"])
+                    t_hash = _text_sha256(str(rec.get("transcript_norm", rec["transcript"])))
+                    split_name = str(rec.get("split", "train"))
+
+                    if existing.get(utt_id) == (a_hash, t_hash, split_name):
+                        unchanged += 1
+                        continue
+                    if utt_id in existing:
+                        modified += 1
+                    else:
+                        added += 1
+```
+
+Chi tiết thiết kế đáng chú ý:
+- Bộ ba `(a_hash, t_hash, split_name)` bắt được cả 3 loại biến đổi: đổi âm thanh, đổi transcript chuẩn hóa, và đổi tập chia `train/val/test`.
+- Điều kiện `if cur and projected > max_batch_sec:` đảm bảo nếu gặp 1 clip đơn lẻ có `d > max_batch_sec`, clip đó vẫn được giữ thành 1 batch riêng (`len=1`) thay vì rơi vào vòng lặp vô hạn hoặc bị rớt khỏi dữ liệu.
+
+## 4. Thực nghiệm chạy thật
+
+### 4.1 Mô phỏng Padding Waste trên phân phối 80 clip (0.8s – 12.5s)
 
 ```{python}
 import random
@@ -49,7 +99,6 @@ import matplotlib.pyplot as plt
 from speech_pipeline.bucketing_sync import simulate_padding_efficiency
 
 rng = random.Random(42)
-# Phân phối độ dài speech thực tế (nhiều clip ngắn/trung bình, một số clip dài)
 durations = [round(rng.uniform(0.8, 2.0), 2) for _ in range(30)]
 durations += [round(rng.uniform(2.1, 5.5), 2) for _ in range(35)]
 durations += [round(rng.uniform(6.0, 12.5), 2) for _ in range(15)]
@@ -66,7 +115,14 @@ waste_pcts = [sim["naive"]["waste_pct"], sim["bucketed"]["waste_pct"]]
 
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 3.8))
 ax1.bar(modes, [real_sec, real_sec], label="Speech thật (s)", color="#198754")
-ax1.bar(modes, waste_secs, bottom=[real_sec, real_sec], label="Padding vô ích (s)", color="#dc3545", alpha=0.85)
+ax1.bar(
+    modes,
+    waste_secs,
+    bottom=[real_sec, real_sec],
+    label="Padding vô ích (s)",
+    color="#dc3545",
+    alpha=0.85,
+)
 ax1.set_title("Tổng giây tính toán GPU: Thật vs Padding")
 ax1.set_ylabel("Seconds (s)")
 ax1.legend(fontsize=8.5)
@@ -74,24 +130,32 @@ ax1.legend(fontsize=8.5)
 bars = ax2.bar(modes, waste_pcts, color=["#dc3545", "#0d6efd"])
 ax2.set_title("Tỷ lệ lãng phí Padding (%) — thấp hơn là tốt hơn")
 ax2.set_ylabel("Padding Waste (%)")
-ax2.bar_label(bars, fmt="%.1f%%", padding=3, fontsize=9)
+ax2.bar_label(bars, fmt="%.2f%%", padding=3, fontsize=9)
 ax2.set_ylim(0, max(waste_pcts) * 1.25)
 
 plt.tight_layout()
 plt.show()
 ```
 
-### 3.2 Vòng đời đồng bộ tăng dần 3 bước với `DuckDBSpeechCatalog`
+**Điều cần quan sát:** Trên cùng `308.87s` dữ liệu speech thật (80 clip), *naive shuffled batching* đệm tới `736.72s` (`58.07%` lãng phí), trong khi *duration-bucketed dynamic batching* (`budget=24.0s`) chỉ cần `327.56s` (`5.71%` lãng phí — giảm hơn 10 lần tỷ lệ đệm!).
+
+### 4.2 Khảo sát đánh đổi `max_batch_sec` (`12s` / `24s` / `48s` / `96s`) & đối chiếu tập ASR thật
 
 ```{python}
 import json
-import tempfile
-from pathlib import Path
 
-from speech_pipeline.acoustic_qa import TTS_PROFILE, curate_speech_corpus
-from speech_pipeline.bucketing_sync import DuckDBSpeechCatalog
+from speech_pipeline.acoustic_qa import ASR_PROFILE, curate_speech_corpus
 from speech_pipeline.paths import get_sample_data_dir
-from speech_pipeline.text_norm import normalize_vietnamese_for_tts
+
+print(f"{'max_batch_sec':<15} | {'Batches':>7} | {'Padded (s)':>10} | {'Waste (s)':>9} | {'Waste %':>8}")
+print("-" * 62)
+for budget in [12.0, 24.0, 48.0, 96.0]:
+    r = simulate_padding_efficiency(durations, batch_size=8, max_batch_sec=budget, seed=42)
+    b = r["bucketed"]
+    print(
+        f"{budget:>11.1f} s   | {b['batches']:>7} | {b['padded_total_sec']:>10.2f} | "
+        f"{b['waste_sec']:>9.2f} | {b['waste_pct']:>7.2f}%"
+    )
 
 data_dir = get_sample_data_dir()
 raw = [
@@ -99,6 +163,30 @@ raw = [
     for line in (data_dir / "raw_manifest.jsonl").read_text(encoding="utf-8").splitlines()
     if line.strip()
 ]
+asr_kept, _ = curate_speech_corpus(raw, data_dir, ASR_PROFILE)
+asr_sim = simulate_padding_efficiency(
+    [float(r["duration_sec"]) for r in asr_kept], batch_size=8, max_batch_sec=14.0, seed=42
+)
+print(
+    f"\nTrên tập ASR thật (38 clips, budget=14s): "
+    f"naive={asr_sim['naive']['waste_pct']}% -> bucketed={asr_sim['bucketed']['waste_pct']}%"
+)
+```
+
+**Điều cần quan sát:** Ngân sách khung càng nhỏ (`12.0s`) thì lãng phí càng thấp (`2.23%`) nhưng số batch tăng mạnh (`33` batch → chi phí launch kernel GPU cao hơn). Ngân sách quá lớn (`96.0s`) gom ít batch (`5` batch) nhưng lãng phí tăng ngược lên `24.44%`.
+
+### 4.3 Vòng đời đồng bộ tăng dần 3 bước trên `DuckDBSpeechCatalog`
+
+```{python}
+import tempfile
+from pathlib import Path
+
+import duckdb
+
+from speech_pipeline.acoustic_qa import TTS_PROFILE
+from speech_pipeline.bucketing_sync import DuckDBSpeechCatalog
+from speech_pipeline.text_norm import normalize_vietnamese_for_tts
+
 tts_kept, _ = curate_speech_corpus(raw, data_dir, TTS_PROFILE)
 for rec in tts_kept:
     rec["transcript_norm"] = normalize_vietnamese_for_tts(rec["transcript"])
@@ -109,19 +197,15 @@ with tempfile.TemporaryDirectory() as tmp:
     catalog = DuckDBSpeechCatalog(db_path)
 
     s1 = catalog.sync_records(tts_kept)
-    print("Sync 1 (Initial ingest)       :", s1)
+    print("Sync 1 (Initial ingest)     :", s1)
 
     s2 = catalog.sync_records(tts_kept)
-    print("Sync 2 (Không đổi gì)         :", s2)
+    print("Sync 2 (Không đổi gì)       :", s2)
 
-    # Sửa transcript của 1 clip và xóa 1 clip khỏi kho nguồn
     updated_batch = [dict(r) for r in tts_kept[:-1]]
     updated_batch[0]["transcript_norm"] = updated_batch[0]["transcript_norm"] + " (đã hiệu đính)"
     s3 = catalog.sync_records(updated_batch)
-    print("Sync 3 (Sửa 1 text + Xóa 1)   :", s3)
-
-    # Truy vấn kiểm chứng trực tiếp trên DuckDBSpeechCatalog sau lần sync 3
-    import duckdb
+    print("Sync 3 (Sửa 1 text + Xóa 1) :", s3)
 
     with duckdb.connect(str(db_path), read_only=True) as conn:
         cat_summary = conn.execute(
@@ -137,7 +221,7 @@ with tempfile.TemporaryDirectory() as tmp:
             ORDER BY split
             """
         ).fetchall()
-        print("\nTổng hợp trực tiếp từ DuckDBSpeechCatalog:")
+        print("\nTổng hợp từ DuckDBSpeechCatalog sau Sync 3:")
         for row in cat_summary:
             print(
                 f"  split={row[0]:<5} | utts={row[1]:>2} | dur={row[2]:>5.2f}s | "
@@ -145,34 +229,44 @@ with tempfile.TemporaryDirectory() as tmp:
             )
 ```
 
-### 3.3 So sánh 3 ngân sách khung `max_batch_sec` (đánh đổi Throughput vs Padding)
-
-```{python}
-print(f"{'max_batch_sec':<15} | {'Batches':>7} | {'Padded (s)':>10} | {'Waste (s)':>9} | {'Waste %':>8}")
-print("-" * 62)
-for budget in [12.0, 24.0, 48.0, 96.0]:
-    r = simulate_padding_efficiency(durations, batch_size=8, max_batch_sec=budget, seed=42)
-    b = r["bucketed"]
-    print(
-        f"{budget:>11.1f} s   | {b['batches']:>7} | {b['padded_total_sec']:>10.2f} | "
-        f"{b['waste_sec']:>9.2f} | {b['waste_pct']:>7.2f}%"
-    )
-```
+**Điều cần quan sát:** `Sync 2` đạt `added=0, modified=0, deleted=0, unchanged=23` (idempotent); `Sync 3` bắt đúng `modified=1` (đổi `text_sha256` dù audio không đổi) và `deleted=1`, giữ tổng `total=22`.
 
 ::: {.callout-warning}
-## Cạm bẫy & Anti-patterns trên Production
-- **Bucket quá cứng cố định qua mọi epoch:** Nếu mô hình luôn nhìn cùng 1 thứ tự batch qua 50 epoch, gradient bị thiên lệch theo độ dài câu. Trong thực tế nên dùng **semi-sorted bucketing** (thêm nhiễu ngẫu nhiên nhỏ vào khóa sắp xếp và **shuffle thứ tự các batch** mỗi epoch).
-- **Sửa transcript nhưng quên cập nhật `text_sha256`:** Chỉ theo dõi `audio_sha256` khiến mọi lần hiệu đính phụ đề của annotator không bao giờ được đẩy sang bản huấn luyện mới!
-- **Không xử lý `DELETE` khi có yêu cầu gỡ giọng nói:** Về mặt pháp lý/bản quyền giọng nói, xóa tệp gốc trên S3 nhưng quên xóa bản ghi khỏi Catalog/Shards là rủi ro tuân thủ lớn.
+## Cạm bẫy thực tế & Cách phát hiện
+- **Sắp xếp độ dài cứng giống hệt nhau qua mọi epoch.** *Hậu quả:* các batch cuối epoch luôn toàn clip dài, làm gradient dao động mạnh theo độ dài câu. Trong huấn luyện thực tế nên dùng **semi-sorted bucketing** (cộng nhiễu nhỏ vào khóa sort hoặc gom theo cửa sổ rồi **shuffle thứ tự các batch** mỗi epoch — như thiết kế trong Lhotse của Żelasko et al., 2021).
+- **Chỉ băm `audio_sha256` mà bỏ qua `text_sha256`.** *Cách phát hiện:* thử sửa 1 từ trong `transcript_norm` và chạy lại `sync_records()` — nếu `modified == 0` nghĩa là catalog đang bỏ lọt hiệu đính văn bản.
+- **Không thực thi bước `DELETE` trong transaction.** *Hậu quả:* khi có yêu cầu gỡ dữ liệu giọng nói (tuân thủ quyền riêng tư), bản ghi cũ vẫn tồn tại âm thầm trong kho huấn luyện.
 :::
 
-## 4. Bài tập thực hành phân tầng
+## 5. Bài tập thực hành
 
-1. **Cơ bản:** Đổi `max_batch_sec` từ `24.0` xuống `14.0` và lên `48.0` ở mục 3.1 để xem `waste_pct` và số lượng `batches` thay đổi ra sao.
-2. **Trung bình:** Viết thêm một bước thêm nhiễu `d + rng.uniform(-0.3, 0.3)` trước khi sort trong mô phỏng bucketing để đánh giá đánh đổi giữa ngẫu nhiên hóa và padding waste.
-3. **Nâng cao:** Mở `src/speech_pipeline/bucketing_sync.py`, thêm phương thức `get_summary_by_split()` trả về số lượng utterance và tổng thời lượng của từng split trực tiếp từ `DuckDBSpeechCatalog`. Kiểm chứng bằng `uv run pytest tests/test_bucketing_sync_and_capstone.py`.
+1. **★ Cơ bản:** Chạy `uv run pytest tests/test_bucketing_sync_and_capstone.py -v` và đọc các assertion kiểm tra 4 trạng thái `added`, `modified`, `deleted`, `unchanged`.
+   <details><summary>Gợi ý</summary>Tập trung vào bước giả lập sửa transcript và xóa phần tử cuối trước lần `sync_records()` thứ 3.</details>
 
-## 5. Tóm tắt nhanh (Key Takeaways)
+2. **★★ Trung bình:** Thêm nhiễu `d + rng.uniform(-0.3, 0.3)` vào khóa sắp xếp trong mô phỏng bucketing và so sánh `waste_pct` so với sort cứng ở mục 4.1.
+   <details><summary>Gợi ý</summary>Giữ nguyên hàm tính tổng giây padded từ `durations` gốc (không dùng độ dài đã cộng nhiễu để tính padding thật).</details>
 
-- **Duration-bucketed dynamic batching** giảm mạnh tỷ lệ đệm số 0, tiết kiệm hàng chục % chi phí GPU và giữ VRAM ổn định (hạn chế OOM do bất ngờ gặp 1 batch toàn clip dài!).
-- **`DuckDBSpeechCatalog`** băm riêng cả **`audio_sha256`** lẫn **`text_sha256`** để phát hiện chính xác cả thay đổi waveform lẫn hiệu đính transcript.
+3. **★★★ Nâng cao:** Mở `src/speech_pipeline/bucketing_sync.py`, thêm phương thức `get_summary_by_split()` trả về danh sách dict `{split, utterances, total_sec}` từ bảng `utterances`, rồi viết unit test xác nhận sau `Sync 3`.
+   <details><summary>Gợi ý</summary>Mở kết nối `duckdb.connect(str(self.db_path), read_only=True)` để không tranh chấp khóa ghi khi chỉ đọc.</details>
+
+## 6. Câu hỏi tự kiểm tra
+
+1. Công thức tính `Padding Waste (%)` cho một tập batch âm thanh là gì?
+2. Khi tăng `max_batch_sec` từ `12s` lên `96s` trên bộ 80 clip, số lượng batch và tỷ lệ padding waste biến đổi ngược chiều nhau như thế nào?
+3. Trong `simulate_padding_efficiency()`, điều gì ngăn một clip đơn lẻ dài hơn `max_batch_sec` làm kẹt vòng lặp?
+4. Vì sao `DuckDBSpeechCatalog` phải lưu cả `audio_sha256`, `text_sha256` lẫn `split` để quyết định `unchanged`?
+5. Tại sao toàn bộ thao tác `DELETE` và `UPSERT` trong `sync_records()` phải nằm trong khối `BEGIN TRANSACTION ... COMMIT / ROLLBACK`?
+
+<details><summary>Đáp án gợi ý</summary>
+1. `100% * sum(max(B)*|B| - sum(B)) / sum(max(B)*|B|)` trên toàn bộ các batch `B`.<br>
+2. Số batch giảm (từ `33` xuống `5`) nhưng tỷ lệ padding waste tăng (từ `2.23%` lên `24.44%`).<br>
+3. Điều kiện `if cur and projected > max_batch_sec:` chỉ tách batch khi batch hiện tại không rỗng, nên clip đơn lẻ dài vẫn được đưa vào một batch riêng `len=1`.<br>
+4. Để phát hiện chính xác cả 3 thay đổi: thay waveform audio, hiệu đính transcript chuẩn hóa, và di chuyển bản ghi sang phân vùng `train/val/test` khác.<br>
+5. Đảm bảo tính nguyên tử (atomicity): nếu có lỗi giữa chừng (ví dụ vi phạm ràng buộc hoặc hết đĩa), catalog không rơi vào trạng thái nửa xóa nửa ghi.
+</details>
+
+## 7. Tài liệu tham khảo
+
+- ⭐ **Żelasko, P., Povey, D., Khudanpur, S. et al. (2021).** *Lhotse: a speech data representation library for the modern deep learning ecosystem*. NeurIPS Data-Centric AI Workshop.
+- ⭐ **Raasveldt, M. & Mühleisen, H. (2019).** *DuckDB: An Embeddable Analytical Database*. ACM SIGMOD.
+- **Kleppmann, M. (2017).** *Designing Data-Intensive Applications* (O'Reilly) — Chương 7 (Transactions & Atomicity).

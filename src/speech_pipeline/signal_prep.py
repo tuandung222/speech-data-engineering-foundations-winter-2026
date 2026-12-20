@@ -108,7 +108,7 @@ def detect_speech_segments_vad(
     merged: list[tuple[float, float]] = []
     for s, e in raw_segments:
         if merged and s <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+            merged[-1] = (round(merged[-1][0], 3), round(max(merged[-1][1], e), 3))
         else:
             merged.append((round(s, 3), round(e, 3)))
     return merged

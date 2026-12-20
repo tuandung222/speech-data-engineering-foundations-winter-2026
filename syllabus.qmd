@@ -46,10 +46,12 @@ subtitle: "Chuẩn đầu ra, bài thực hành và bảng tự kiểm năng l�
 - Đồng bộ tăng dần `DuckDBSpeechCatalog` theo 4 trạng thái (`added`, `modified`, `deleted`, `unchanged`) trong ACID transaction.
 - Code: `src/speech_pipeline/bucketing_sync.py`.
 
-### Module 08 — Capstone Dual-Track (ASR + TTS) & CI/CD DataOps (~2.0 giờ)
-- Chạy trọn vẹn DAG 6 bước sinh `asr_manifest.parquet`, `tts_manifest.parquet`, `tts_shards/*.tar`, `manifest.json`, `speech_catalog.duckdb`, và Quality Report.
+### Module 08 — Capstone Dual-Track (ASR + TTS) & CI/CD DataOps (~3.0 giờ)
+- Chạy trọn vẹn DAG 6 bước sinh `asr_manifest.parquet` (`38` utts), `tts_manifest.parquet` (`23` utts), `tts_shards/*.tar` (`2` shards), `manifest.json`, `speech_catalog.duckdb`, và Quality Report.
 - Hiểu 4 GitHub Actions workflows tự động kiểm thử, chạy lịch cron và deploy Pages.
 - Code: `src/speech_pipeline/capstone.py`, `.github/workflows/*.yml`.
+
+Xem thêm: **[Thuật ngữ song ngữ Speech Data Engineering](glossary.qmd)**.
 
 ## 3. Bảng tự kiểm năng lực (Mastery Rubric)
 

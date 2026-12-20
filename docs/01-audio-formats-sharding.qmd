@@ -1,69 +1,115 @@
 ---
 title: "Module 01 — Audio Formats, Codecs & WebDataset Sharding"
-subtitle: "Từ file .wav rời rạc nghẽn I/O đến FLAC nén không mất dữ liệu, WebDataset .tar và Parquet binary"
+subtitle: "Định lý Nyquist–Shannon, WAV/FLAC/OGG, WebDataset .tar shards và Parquet binary FLAC"
 ---
+
+> **Trình độ** cơ bản–trung cấp · **Thời lượng** ~2.0 giờ (đọc + thực hành) · **Kiến thức tiên quyết** Python cơ bản (`json`, `pathlib`) · **Môi trường** CPU (Python 3.12, `soundfile`, `pyarrow`)
 
 ::: {.callout-note}
 ## Mục tiêu bài học
-- Tính toán nhanh dung lượng âm thanh thô theo **Sample Rate**, **Bit Depth** và **Channels** dựa trên định lý **Nyquist–Shannon**.
-- So sánh thực nghiệm **WAV PCM16**, **FLAC (lossless)**, **OGG Vorbis (lossy)**, **WebDataset `.tar` shards** và **Parquet binary FLAC**.
-- Hiểu vì sao hàng trăm nghìn file audio nhỏ rời rạc bóp nghẹt GPU training loop (*small files problem*) và cách đóng gói thành shard `.tar` đọc tuần tự.
+- Tính toán chính xác dung lượng PCM chưa nén theo cả đơn vị thập phân (**MB/GB**) lẫn nhị phân (**MiB/GiB**) từ tần số lấy mẫu, bit depth và số kênh.
+- Phân tích được sự đánh đổi giữa **WAV (`PCM_16`)**, **FLAC (lossless)**, **OGG Vorbis (lossy)**, **WebDataset `.tar`** và **Parquet binary FLAC**.
+- Kiểm kê metadata âm thanh hàng loạt bằng `sf.info()` mà không giải mã toàn bộ waveform.
+- Đóng gói cặp `<utt_id>.flac` + `<utt_id>.json` thành **WebDataset `.tar` shards** phục vụ đọc tuần tự streaming.
 :::
 
-## 1. Tình huống thực tế: GPU A100 ngồi không 70% thời gian vì 500,000 file `.wav`
+## 1. Đặt vấn đề & Động lực kỹ thuật
 
-Một nhóm huấn luyện mô hình ASR tiếng Việt có 1,000 giờ dữ liệu (khoảng **600,000 clip** dài trung bình 6 giây). Họ lưu toàn bộ dưới dạng `.wav` PCM 16-bit 24 kHz trên ổ mạng NFS/S3:
+Dữ liệu tiếng nói (Speech) phát sinh thêm hai bài toán lưu trữ/I/O mà dữ liệu văn bản thuần ở khóa LLM không gặp:
 
-1. **Tốn đĩa gấp đôi:** 1,000 giờ × ~173 MB/giờ = **173 GB** WAV chưa nén (thậm chí còn phình lớn hơn nhiều nếu lưu 44.1 kHz stereo!).
-2. **Nghẽn metadata I/O:** Mỗi epoch huấn luyện, DataLoader thực hiện 600,000 lời gọi `open()`/`GET` ngẫu nhiên. Tốc độ đọc tuần tự của ổ cứng/mạng chẳng dùng được bao nhiêu — GPU luôn ở trạng thái chờ dữ liệu (*starvation*).
+1. **Dung lượng lớn của tín hiệu thô:** Một tệp văn bản chứa một câu nói tiếng Việt dài vài giây chỉ nặng khoảng 100 bytes; cùng câu nói đó lưu dưới dạng âm thanh PCM 24 kHz 16-bit mono nặng hơn **150 KB** (gấp hơn 1,000 lần).
+2. **Bài toán small files trong I/O:** Một kho âm thanh gồm hàng trăm nghìn câu ngắn rời rạc buộc DataLoader mở/đóng từng tệp độc lập qua filesystem mạng hoặc object storage, gây nghẽn ở tầng metadata thay vì tận dụng băng thông đọc tuần tự.
 
-Giải pháp chuẩn công nghiệp trong các kho speech hiện đại (như LibriLight, Emilia, Hugging Face Speech datasets) là: **nén lossless bằng FLAC** + **đóng gói thành shard tuần tự (WebDataset `.tar` hoặc Parquet binary)**.
+Bài học này giải thích cơ chế mã hóa âm thanh nền tảng, đo đạc thực nghiệm 5 phương án lưu trữ trên 16 clip mẫu của repo, và cài đặt bộ đóng gói shard WebDataset.
 
 ## 2. Bản chất kỹ thuật: Nyquist, Bitrate & Container Sharding
 
-### 2.1 Công thức dung lượng Audio chưa nén (PCM)
+### 2.1 Định lý lấy mẫu Nyquist–Shannon & tính tay dung lượng PCM
 
-Theo **định lý lấy mẫu Nyquist–Shannon**, muốn tái tạo chính xác tín hiệu có tần số cao nhất $f_{\max}$, tần số lấy mẫu $f_s$ phải thỏa:
+Theo định lý lấy mẫu Nyquist–Shannon (Shannon, 1949), để tái tạo chính xác một tín hiệu băng thông giới hạn có tần số cao nhất $f_{\max}$, tần số lấy mẫu $f_s$ phải thỏa:
 
 $$
 f_s \ge 2 \cdot f_{\max}
 $$
 
-- **8 kHz (điện thoại PSTN):** giữ được tần số tới 4 kHz (nghe hiểu giọng nói, mất âm xì/sắc nét).
-- **16 kHz (chuẩn ASR):** giữ tới 8 kHz (đủ hầu hết thông tin âm vị tiếng nói).
-- **24 kHz – 48 kHz (chuẩn TTS/Studio):** giữ tới 12–24 kHz (âm thanh trong trẻo, tự nhiên).
+- **8 kHz** (chuẩn điện thoại PSTN ITU-T G.711): giới hạn Nyquist là 4 kHz.
+- **16 kHz** (phổ biến cho ASR băng rộng): giới hạn Nyquist là 8 kHz.
+- **24 kHz – 48 kHz** (phổ biến cho TTS/studio): giới hạn Nyquist là 12–24 kHz.
 
-Dung lượng (bytes/giây) của PCM không nén là:
+Công thức lưu lượng bytes/giây của PCM tuyến tính chưa nén:
 
 $$
 \text{Bytes/giây} = f_s \times \frac{\text{bit\_depth}}{8} \times \text{channels}
 $$
 
-Ví dụ với **1 giờ audio mono 24 kHz, 16-bit**: $24{,}000 \times 2 \times 1 \times 3600 \approx 172.8\text{ MB/giờ}$.
+Tính tay chính xác cho **1 giờ (3,600 s) audio mono 24 kHz, 16-bit** — phân biệt rõ **hệ 10 (MB/GB)** và **hệ 2 (MiB/GiB)**:
+- Số bytes: $24{,}000 \times 2 \times 1 \times 3{,}600 = 172{,}800{,}000\text{ B}$.
+- Theo hệ thập phân ($1\text{ MB} = 10^6\text{ B}$): **`172.8 MB/giờ`** (`1,000 giờ = 172.8 GB`).
+- Theo hệ nhị phân ($1\text{ MiB} = 2^{20}\text{ B}$): **`164.79 MiB/giờ`** (`1,000 giờ = 160.93 GiB`).
 
-### 2.2 Lossless (FLAC) vs Lossy (OGG Vorbis / MP3 / Opus)
+### 2.2 Lossless vs Lossy & Sharding tuần tự
 
 ```{mermaid}
 flowchart LR
-    PCM["WAV PCM16<br/>(Thô, rất nặng)"] --> FLAC["FLAC (Lossless)<br/>Giảm 40–60% dung lượng, giữ nguyên từng bit"]
-    PCM --> Lossy["OGG Vorbis / Opus (Lossy)<br/>Giảm 80–90%, có méo nén (cẩn thận với TTS)"]
-    FLAC --> WDS["WebDataset .tar shards<br/>(Đọc tuần tự streaming siêu nhanh)"]
-    FLAC --> PQ["Parquet binary FLAC<br/>(Lọc metadata + SQL + HF Datasets)"]
+    PCM["WAV PCM_16<br/>(Chưa nén)"] --> FLAC["FLAC (Lossless)<br/>Khôi phục bit-exact PCM gốc"]
+    PCM --> OGG["OGG Vorbis (Lossy)<br/>Giảm mạnh dung lượng, mất thông tin gốc"]
+    FLAC --> WDS["WebDataset .tar shards<br/>(utt.flac + utt.json, đọc tuần tự)"]
+    FLAC --> PQ["Parquet binary FLAC<br/>(Lọc metadata + SQL + lưu blob)"]
 ```
 
-| Định dạng / Đóng gói | Loại nén | Giữ nguyên waveform? | Phù hợp cho |
+| Phương án | Nén | Bit-exact PCM gốc? | Phù hợp cho |
 | --- | --- | --- | --- |
-| **WAV (`PCM_16`)** | Không nén | Có (100%) | Ghi âm trung gian, debug cục bộ |
-| **FLAC (`PCM_16`)** | Lossless | **Có (bit-exact)** | **Chuẩn vàng lưu trữ ASR & TTS** |
-| **OGG Vorbis / Opus** | Lossy | Không | Lưu trữ cực gọn / streaming web (tránh train TTS phòng thu từ bitrate thấp) |
-| **WebDataset `.tar`** | Gộp cặp `.flac` + `.json` | Có | Streaming training trên GPU quy mô lớn (PyTorch DataLoader) |
-| **Parquet binary FLAC** | Cột nhị phân + Zstd metadata | Có | Phân tích SQL, lọc metadata, chia sẻ qua Hugging Face Hub |
+| **WAV (`PCM_16`)** | Không | Có | Debug tín hiệu, ghi âm trung gian |
+| **FLAC (`PCM_16`)** | Lossless (LPC) | **Có** | Lưu trữ lâu dài cho cả ASR và TTS |
+| **OGG Vorbis** | Lossy (psychoacoustic) | Không | Lưu trữ gọn/truyền phát; tránh train TTS studio từ bitrate thấp |
+| **WebDataset `.tar`** | Gộp cặp `.flac` + `.json` | Có | Streaming training tuần tự trên GPU (Aizman et al., 2020) |
+| **Parquet binary FLAC** | Cột nhị phân + Zstd metadata | Có | Lọc metadata bằng DuckDB/Polars, phân phối dataset |
 
-## 3. Thực hành từng bước với `soundfile` & `speech_pipeline.audio_formats`
+## 3. Giải phẫu mã nguồn (Code Walkthrough)
 
-### 3.1 Đọc metadata header mà không giải mã toàn bộ waveform
+```python
+# Trích từ src/speech_pipeline/audio_formats.py
+def inspect_audio_file(path: Path) -> dict[str, Any]:
+    """Read audio container metadata without decoding the entire waveform."""
+    info = sf.info(path)
+    return {
+        "file": path.name,
+        "sample_rate": int(info.samplerate),
+        "channels": int(info.channels),
+        "frames": int(info.frames),
+        "duration_sec": round(float(info.duration), 3),
+        "format": info.format,
+        "subtype": info.subtype,
+        "size_kb": round(path.stat().st_size / 1024.0, 2),
+    }
+```
 
-Trong thực tế, bước kiểm kê kho dữ liệu 100,000 file chỉ cần đọc **header** bằng `sf.info()`, nhanh hơn hàng chục lần so với `sf.read()`:
+```python
+# Trích từ src/speech_pipeline/audio_formats.py
+for shard_idx in range(0, len(records), shard_size):
+    chunk = records[shard_idx : shard_idx + shard_size]
+    shard_path = out_dir / f"shard-{shard_idx // shard_size:04d}.tar"
+    with tarfile.open(shard_path, "w") as tf:
+        for rec in chunk:
+            utt_id = rec["utterance_id"]
+            audio_bytes = (audio_root / rec["audio_path"]).read_bytes()
+            audio_info = tarfile.TarInfo(name=f"{utt_id}.flac")
+            audio_info.size = len(audio_bytes)
+            tf.addfile(audio_info, io.BytesIO(audio_bytes))
+
+            meta_bytes = json.dumps(rec, ensure_ascii=False).encode("utf-8")
+            meta_info = tarfile.TarInfo(name=f"{utt_id}.json")
+            meta_info.size = len(meta_bytes)
+            tf.addfile(meta_info, io.BytesIO(meta_bytes))
+```
+
+Điểm thiết kế quan trọng:
+- Dùng **`.tar` không nén thêm** (vì bên trong đã là FLAC đã nén sẵn); thêm `gzip` bên ngoài `.tar` chỉ tốn thêm CPU giải nén mà hầu như không giảm kích thước.
+- Hai tệp `utt_001.flac` và `utt_001.json` có **cùng tiền tố (`__key__`)** nằm sát nhau đúng chuẩn WebDataset, giúp trình đọc streaming ghép trực tiếp waveform và metadata ngay khi đọc qua stream.
+
+## 4. Thực nghiệm chạy thật
+
+### 4.1 Kiểm kê header nhanh bằng `sf.info()`
 
 ```{python}
 import json
@@ -88,7 +134,7 @@ for rec in manifest[:4] + manifest[37:39]:
     )
 ```
 
-### 3.2 Benchmark 5 định dạng lưu trữ & vẽ biểu đồ bằng `matplotlib`
+### 4.2 Benchmark 5 phương án lưu trữ & trực quan hóa
 
 ```{python}
 import tempfile
@@ -117,7 +163,7 @@ read_ms = [r["read_ms"] for r in results]
 
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.0))
 bars1 = ax1.bar(names, sizes, color=["#6c757d", "#0d6efd", "#198754", "#0dcaf0", "#6f42c1"])
-ax1.set_title("Tổng dung lượng (16 clips) — nhỏ hơn là tốt hơn")
+ax1.set_title("Tổng dung lượng (16 clips mẫu) — nhỏ hơn là tốt hơn")
 ax1.set_ylabel("Kích thước (KB)")
 ax1.bar_label(bars1, fmt="%.0f KB", padding=3, fontsize=8)
 ax1.set_ylim(0, max(sizes) * 1.18)
@@ -137,7 +183,12 @@ plt.tight_layout()
 plt.show()
 ```
 
-### 3.3 Đóng gói thành WebDataset `.tar` shards và đọc kiểm chứng
+**Điều cần quan sát:**
+- `flac_lossless` (`1716.76 KB`, tỷ lệ `0.690` so với `wav_pcm16` `2489.75 KB`) giảm ~31% trên audio tổng hợp chứa nhiều sóng hài tần số cao và nhiễu Gaussian nhẹ (với giọng nói thật có nhiều khoảng lặng và dự đoán tuyến tính tốt hơn, FLAC thường nén gọn hơn nữa).
+- `ogg_vorbis` nhỏ nhất (`309.25 KB`, tỷ lệ `0.124`) nhưng là **nén lossy** và tốn thời gian mã hóa cao nhất (`write`).
+- `webdataset_tar` (`1730.00 KB`) chỉ thêm ~13 KB overhead định dạng tar cho 16 clip so với `flac_lossless` rời rạc, và giữ tốc độ đọc tuần tự rất tốt.
+
+### 4.3 Đóng gói WebDataset `.tar` shards & ước lượng chính xác GB vs GiB
 
 ```{python}
 import tarfile
@@ -154,38 +205,53 @@ with tempfile.TemporaryDirectory() as tmp:
             f"  - {s.name}: {s.stat().st_size / 1024:.1f} KB | "
             f"{len(members)} entries (mẫu: {members[:4]})"
         )
-```
 
-Mỗi bản ghi trong `.tar` là một cặp `<utt_id>.flac` + `<utt_id>.json` nằm kề nhau. Khi huấn luyện phân tán nhiều worker, mỗi worker nhận danh sách các shard `.tar` khác nhau và đọc tuần tự từ đầu tới cuối — tận dụng tối đa băng thông S3/NVMe!
-
-### 3.4 Tự tính toán dung lượng thực tế cho dự án lớn
-
-```{python}
-def estimate_pcm_gb(hours: float, sr: int, bit_depth: int = 16, channels: int = 1) -> float:
-    return hours * 3600.0 * sr * (bit_depth / 8.0) * channels / (1024**3)
-
-
-for label, sr, ch in [("ASR 16kHz mono", 16000, 1), ("TTS 24kHz mono", 24000, 1), ("Podcast 44.1kHz stereo", 44100, 2)]:
-    wav_gb = estimate_pcm_gb(1000.0, sr, 16, ch)
-    flac_gb = wav_gb * 0.50  # Ước lượng bảo thủ nén 50%
-    print(f"1,000 giờ {label:<24}: WAV={wav_gb:>6.1f} GB | FLAC~{flac_gb:>5.1f} GB")
+print("\nDung lượng PCM 16-bit lý thuyết cho 1,000 giờ (phân biệt rõ GB hệ 10 và GiB hệ 2):")
+for label, sr, ch in [
+    ("ASR 16kHz mono", 16000, 1),
+    ("TTS 24kHz mono", 24000, 1),
+    ("Podcast 44.1kHz stereo", 44100, 2),
+]:
+    total_bytes = 1000.0 * 3600.0 * sr * 2 * ch
+    print(f"  {label:<24}: {total_bytes / 1e9:>6.1f} GB  =  {total_bytes / (1024**3):>6.2f} GiB")
 ```
 
 ::: {.callout-warning}
-## Cạm bẫy & Anti-patterns trên Production
-- **Train TTS từ file MP3 bitrate thấp (64 kbps):** Codec lossy cắt bỏ chi tiết pha/tần số cao (*pre-echo, metallic artifacts*) khiến vocoder học lại đúng những tiếng rè đó!
-- **Lưu 1 triệu file `.wav` rời trên S3:** Ngoài việc chậm I/O, bạn còn trả thêm phí `LIST` / `GET` API requests cực đắt. Kích thước shard `.tar` lý tưởng trên cloud thường là **100 MB – 1 GB / shard**.
-- **Lưu toàn bộ audio dưới dạng mảng `float32` chưa nén trong `.npy`:** Tốn dung lượng gấp đôi `PCM_16` mà không mang lại lợi ích độ chính xác cho đầu ra thu âm 16-bit gốc.
+## Cạm bẫy thực tế & Cách phát hiện
+- **Dùng codec lossy bitrate thấp làm nguồn train TTS studio.** *Triệu chứng:* giọng tổng hợp bị rè kim loại hoặc mất chi tiết âm xì tần số cao. *Cách phát hiện:* kiểm tra `format`/`subtype` qua `sf.info()` trước khi nhập kho.
+- **Nén `.tar.gz` lên trên các tệp FLAC/OGG đã nén.** *Hậu quả:* tốn CPU giải nén gzip trên từng epoch mà hầu như không tiết kiệm thêm dung lượng.
+- **Nhầm lẫn GB ($10^9$ B) với GiB ($2^{30}$ B).** *Hậu quả:* sai lệch ~7.4% khi tính dự toán dung lượng ở quy mô lớn.
 :::
 
-## 4. Bài tập thực hành phân tầng
+## 5. Bài tập thực hành
 
-1. **Cơ bản:** Chạy `uv run python labs/lab01_audio_formats_sharding.py` và đối chiếu dung lượng giữa `wav_pcm16`, `flac_lossless` và `ogg_vorbis`.
-2. **Trung bình:** Thử gọi `sf.write(..., compression_level=...)` trong script tạm để đo đánh đổi giữa tốc độ ghi và dung lượng của FLAC.
-3. **Nâng cao:** Mở `src/speech_pipeline/audio_formats.py`, viết hàm `iter_webdataset_samples(shard_path)` đọc streaming từng cặp `(audio_array, sr, metadata_dict)` trực tiếp từ file `.tar` mà không giải nén ra đĩa. Kiểm chứng bằng `uv run pytest tests/test_audio_formats_and_analytics.py`.
+1. **★ Cơ bản:** Chạy `uv run python labs/lab01_audio_formats_sharding.py` và kiểm chứng `ratio_vs_wav` của `webdataset_tar` chỉ nhỉnh hơn `flac_lossless` dưới 1%.
+   <details><summary>Gợi ý</summary>So sánh cột `Ratio` của hai dòng `flac_lossless` và `webdataset_tar`.</details>
 
-## 5. Tóm tắt nhanh (Key Takeaways)
+2. **★★ Trung bình:** Viết script kiểm tra tính **bit-exact** của FLAC: ghi 1 clip ra `.wav` (`PCM_16`) và `.flac` (`PCM_16`), đọc lại bằng `sf.read(..., dtype="int16")` và `assert np.array_equal(wav_i16, flac_i16)`. Thử điều tương tự với OGG Vorbis để thấy sai lệch khác 0!
+   <details><summary>Gợi ý</summary>Dùng `np.max(np.abs(wav_i16.astype(int) - ogg_i16.astype(int)))` để đo sai lệch đỉnh sau nén lossy.</details>
 
-- **FLAC** là định dạng lưu trữ chuẩn cho cả ASR lẫn TTS vì nén không mất dữ liệu (bit-exact) và giảm ~40–60% dung lượng so với WAV.
-- **WebDataset `.tar` shards** giải quyết dứt điểm bài toán nghẽn I/O do hàng trăm nghìn file audio nhỏ khi huấn luyện GPU.
-- Dùng **`sf.info()`** để kiểm kê metadata siêu nhanh mà không cần decode waveform.
+3. **★★★ Nâng cao:** Cài đặt hàm `iter_webdataset_samples(shard_path)` đọc tuần tự từng cặp `(audio, sr, meta_dict)` thẳng từ file `.tar` mà không giải nén ra đĩa.
+   <details><summary>Gợi ý</summary>Duyệt `tf.getmembers()`, gom theo `Path(member.name).stem` rồi trả `sf.read(io.BytesIO(raw_flac), dtype="float32")` cùng `json.loads(raw_json)`.</details>
+
+## 6. Câu hỏi tự kiểm tra
+
+1. Theo định lý Nyquist–Shannon, tần số cao nhất biểu diễn được với audio `16 kHz` là bao nhiêu?
+2. 1,000 giờ audio `24 kHz` mono `16-bit` PCM nặng chính xác bao nhiêu **GB** (hệ 10) và bao nhiêu **GiB** (hệ 2)?
+3. Vì sao không nên nén thêm `gzip` bên ngoài tệp `.tar` chứa các tệp `.flac`?
+4. Trong `audio_formats.py`, khác biệt giữa `sf.info(path)` và `sf.read(path)` là gì?
+5. Lợi ích cấu trúc của việc đặt `<utt_id>.flac` và `<utt_id>.json` kề nhau trong WebDataset `.tar`?
+
+<details><summary>Đáp án gợi ý</summary>
+1. $f_{\max} = f_s / 2 = 8{,}000\text{ Hz}$ (8 kHz).<br>
+2. $172.8\text{ GB}$ (hệ 10) $= 160.93\text{ GiB}$ (hệ 2).<br>
+3. Vì dữ liệu FLAC bên trong đã được nén entropy cao; lớp gzip chỉ làm tăng chi phí CPU mà gần như không giảm kích thước.<br>
+4. `sf.info()` chỉ đọc metadata header mà không decode waveform vào RAM, nhanh và nhẹ hơn rất nhiều khi kiểm kê hàng loạt.<br>
+5. Cho phép worker đọc streaming tuần tự từ đầu tới cuối shard và ghép cặp waveform + transcript ngay khi gặp cùng `__key__`.
+</details>
+
+## 7. Tài liệu tham khảo
+
+- ⭐ **Aizman, A., Maltby, G. & Breuel, T. (2020).** *High Performance I/O For Large Scale Deep Learning*. IEEE BigData (WebDataset).
+- ⭐ **Shannon, C. E. (1949).** *Communication in the Presence of Noise*. Proceedings of the IRE (định lý lấy mẫu Nyquist–Shannon).
+- **Żelasko, P. et al. (2021).** *Lhotse: a Speech Data Representation Library for the Modern Deep Learning Ecosystem*. NeurIPS Data-Centric AI Workshop.
