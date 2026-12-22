@@ -1,5 +1,5 @@
 ---
-title: "Module 08 — Capstone Dual-Track (ASR + TTS) & CI/CD DataOps"
+title: "Module 08: Capstone Dual-Track (ASR + TTS) & CI/CD DataOps"
 subtitle: "Ghép DAG hoàn chỉnh, xuất WebDataset shards, Quality Gates và tự động hóa trên GitHub Actions"
 ---
 
@@ -142,8 +142,8 @@ print("DAG tasks    :", {k: v["status"] for k, v in result["tasks"].items()})
 ```
 
 **Điều cần quan sát:**
-- **ASR track:** `39` utts (`125.17s`, `81.25%`) — bao gồm cả clip `asr_noisy`, telephony `fake_24k` (do `ASR_PROFILE.min_bandwidth_hz = 1800.0`) và `utt_048` (sau khi chuẩn hóa NFC trước CPS).
-- **TTS track:** `24` utts (`77.76s`, `50.0%`) — loại sạch `low_sample_rate`, `narrow_bandwidth`, `clipped`, `near_silent`, `too_short`, `non_mono` và `2` `alignment_outlier`.
+- **ASR track:** `39` utts (`125.17s`, `81.25%`) - bao gồm cả clip `asr_noisy`, telephony `fake_24k` (do `ASR_PROFILE.min_bandwidth_hz = 1800.0`) và `utt_048` (sau khi chuẩn hóa NFC trước CPS).
+- **TTS track:** `24` utts (`77.76s`, `50.0%`) - loại sạch `low_sample_rate`, `narrow_bandwidth`, `clipped`, `near_silent`, `too_short`, `non_mono` và `2` `alignment_outlier`.
 - **TTS shards & Catalog:** đóng thành `2` shard WebDataset `.tar`, đồng bộ đủ `added=24, total=24` vào `DuckDBSpeechCatalog`.
 
 ### 4.2 Bảy Automated Speech Quality Gates
@@ -247,5 +247,5 @@ Xem báo cáo tự động mới nhất của kho tại: **[Speech Data Quality 
 
 - ⭐ **Aizman, A., Maltby, G. & Breuel, T. (2019).** *High Performance I/O For Large Scale Deep Learning (WebDataset)*. IEEE International Conference on Big Data.
 - ⭐ **Moritz, P. et al. (2018).** *Ray: A Distributed Framework for Emerging AI Applications*. OSDI.
-- **POSIX `rename(2)`** — Bảo đảm nguyên tử khi thay thế tệp trong cùng hệ thống tệp.
+- **POSIX `rename(2)`** - Bảo đảm nguyên tử khi thay thế tệp trong cùng hệ thống tệp.
 - **Reddy, C. K. A., Gopal, V. & Cutler, R. (2021).** *DNSMOS*. ICASSP; **Mittag, G. et al. (2021).** *NISQA*. Interspeech.

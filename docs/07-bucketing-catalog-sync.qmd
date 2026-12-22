@@ -1,5 +1,5 @@
 ---
-title: "Module 07 — Duration Bucketing & Incremental Catalog Sync"
+title: "Module 07: Duration Bucketing & Incremental Catalog Sync"
 subtitle: "Giảm Padding Waste trên mini-batch âm thanh và đồng bộ Speech Catalog nguyên tử bằng DuckDB ACID"
 ---
 
@@ -48,7 +48,7 @@ Với `DuckDBSpeechCatalog`, mỗi lần `sync_records()` thực hiện:
 2. Mở **`BEGIN TRANSACTION`**.
 3. `DELETE` những `utterance_id` có trong DB nhưng biến mất khỏi nguồn mới.
 4. `INSERT ... ON CONFLICT (utterance_id) DO UPDATE` chỉ cho bản ghi `added` hoặc `modified` (bỏ qua hoàn toàn bản ghi `unchanged`).
-5. **`COMMIT`** — nếu có ngoại lệ giữa chừng, **`ROLLBACK`** bảo toàn trạng thái nhất quán trước đó.
+5. **`COMMIT`** - nếu có ngoại lệ giữa chừng, **`ROLLBACK`** bảo toàn trạng thái nhất quán trước đó.
 
 ## 3. Giải phẫu mã nguồn (Code Walkthrough)
 
@@ -152,7 +152,7 @@ ax1.set_ylabel("Seconds (s)")
 ax1.legend(fontsize=8.5)
 
 bars = ax2.bar(modes, waste_pcts, color=["#dc3545", "#fd7e14", "#0d6efd"])
-ax2.set_title("Tỷ lệ lãng phí Padding (%) — tách bạch hiệu ứng sort vs batch size")
+ax2.set_title("Tỷ lệ lãng phí Padding (%) - tách bạch hiệu ứng sort vs batch size")
 ax2.set_ylabel("Padding Waste (%)")
 ax2.bar_label(bars, fmt="%.2f%%", padding=3, fontsize=9)
 ax2.set_ylim(0, max(waste_pcts) * 1.25)
@@ -161,7 +161,7 @@ plt.tight_layout()
 plt.show()
 ```
 
-**Điều cần quan sát:** So sánh công bằng **cùng `10` batches (`fixed-8`)**, chỉ riêng việc sắp xếp theo độ dài (`sorted_fixed`) đã kéo lãng phí đệm từ **`58.07%`** xuống **`11.12%`**. Khi chuyển sang `budget=24.0s` (`16` batches nhỏ hơn), lãng phí giảm thêm xuống **`5.71%`** — tách bạch rõ hai hiệu ứng: *sắp xếp* vs *thu nhỏ kích thước batch trung bình*!
+**Điều cần quan sát:** So sánh công bằng **cùng `10` batches (`fixed-8`)**, chỉ riêng việc sắp xếp theo độ dài (`sorted_fixed`) đã kéo lãng phí đệm từ **`58.07%`** xuống **`11.12%`**. Khi chuyển sang `budget=24.0s` (`16` batches nhỏ hơn), lãng phí giảm thêm xuống **`5.71%`** - tách bạch rõ hai hiệu ứng: *sắp xếp* vs *thu nhỏ kích thước batch trung bình*!
 
 ### 4.2 Khảo sát đánh đổi `max_batch_sec` (`12s` / `24s` / `48s` / `96s`) & đối chiếu tập ASR thật
 
@@ -258,9 +258,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
 ::: {.callout-warning}
 ## Cạm bẫy thực tế & Cách phát hiện
-- **Sắp xếp độ dài cứng giống hệt nhau qua mọi epoch.** *Hậu quả:* các batch cuối epoch luôn toàn clip dài, làm gradient dao động mạnh theo độ dài câu. Trong huấn luyện thực tế nên dùng **semi-sorted bucketing** (cộng nhiễu nhỏ vào khóa sort hoặc gom theo cửa sổ rồi **shuffle thứ tự các batch** mỗi epoch — như thiết kế trong Lhotse của Żelasko et al., 2021).
+- **Sắp xếp độ dài cứng giống hệt nhau qua mọi epoch.** *Hậu quả:* các batch cuối epoch luôn toàn clip dài, làm gradient dao động mạnh theo độ dài câu. Trong huấn luyện thực tế nên dùng **semi-sorted bucketing** (cộng nhiễu nhỏ vào khóa sort hoặc gom theo cửa sổ rồi **shuffle thứ tự các batch** mỗi epoch - như thiết kế trong Lhotse của Żelasko et al., 2021).
 - **DDP sync stragglers khi huấn luyện multi-GPU:** nếu `rank 0` rút trúng batch toàn clip ngắn còn `rank 7` rút batch toàn clip dài, cả cụm phải chờ ở bước `allreduce`. Giải pháp: cân bằng độ dài/batch-budget đồng bộ hoặc xáo trộn ở mức cặp rank.
-- **Chỉ băm `audio_sha256` mà bỏ qua `text_sha256`.** *Cách phát hiện:* thử sửa 1 từ trong `transcript_norm` và chạy lại `sync_records()` — nếu `modified == 0` nghĩa là catalog đang bỏ lọt hiệu đính văn bản.
+- **Chỉ băm `audio_sha256` mà bỏ qua `text_sha256`.** *Cách phát hiện:* thử sửa 1 từ trong `transcript_norm` và chạy lại `sync_records()` - nếu `modified == 0` nghĩa là catalog đang bỏ lọt hiệu đính văn bản.
 - **Không thực thi bước `DELETE` trong transaction.** *Hậu quả:* khi có yêu cầu gỡ dữ liệu giọng nói (tuân thủ quyền riêng tư), bản ghi cũ vẫn tồn tại âm thầm trong kho huấn luyện.
 :::
 
@@ -295,4 +295,4 @@ with tempfile.TemporaryDirectory() as tmp:
 
 - ⭐ **Żelasko, P., Povey, D., Trmal, J. & Khudanpur, S. (2021).** *Lhotse: a speech data representation library for the modern deep learning ecosystem*. NeurIPS Data-Centric AI Workshop (`arXiv:2110.12561`).
 - ⭐ **Raasveldt, M. & Mühleisen, H. (2019).** *DuckDB: An Embeddable Analytical Database*. ACM SIGMOD.
-- **Kleppmann, M. (2017).** *Designing Data-Intensive Applications* (O'Reilly) — Chương 7 (Transactions).
+- **Kleppmann, M. (2017).** *Designing Data-Intensive Applications* (O'Reilly) - Chương 7 (Transactions).

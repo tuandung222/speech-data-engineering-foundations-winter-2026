@@ -1,5 +1,5 @@
 ---
-title: "Module 03 — Chuẩn hóa tín hiệu âm thanh & Energy VAD"
+title: "Module 03: Chuẩn hóa tín hiệu âm thanh & Energy VAD"
 subtitle: "Downmix mono, polyphase FIR resampling, dBFS peak normalization và cắt khoảng lặng có vùng đệm"
 ---
 
@@ -18,7 +18,7 @@ subtitle: "Downmix mono, polyphase FIR resampling, dBFS peak normalization và c
 Từ bước kiểm kê manifest ở [Module 02](02-manifest-duckdb-sql.qmd), ta thấy dữ liệu thô có thể khác nhau cả về số kênh (`stereo` vs `mono`), tần số lấy mẫu (`16 kHz`, `24 kHz`, `44.1 kHz`), mức biên độ và độ dài khoảng lặng ở đầu/cuối. Nếu đưa thẳng các tệp chưa chuẩn hóa vào bước trích đặc trưng hoặc huấn luyện:
 
 1. **Khác `channels` hoặc `sample_rate`:** gây lỗi shape tensor hoặc làm lệch thang tần số của STFT/Mel filterbank (nếu coi nhầm audio 24 kHz như 16 kHz).
-2. **Giảm mẫu sai cách (không anti-aliasing):** lấy mẫu nhảy cóc `audio[::k]` khiến năng lượng vượt trên tần số Nyquist mới ($f_s' / 2$) bị gập ngược vào dải giọng nói (*aliasing* — Oppenheim & Schafer, 2009).
+2. **Giảm mẫu sai cách (không anti-aliasing):** lấy mẫu nhảy cóc `audio[::k]` khiến năng lượng vượt trên tần số Nyquist mới ($f_s' / 2$) bị gập ngược vào dải giọng nói (*aliasing* - Oppenheim & Schafer, 2009).
 3. **Khoảng lặng kéo dài ở hai đầu:** làm tăng chi phí tính toán vô ích cho ASR và khiến mô hình TTS học ngập ngừng trước khi bắt đầu câu.
 
 ## 2. Bản chất kỹ thuật: Resampling, dBFS & Energy VAD
@@ -44,7 +44,7 @@ L_{\text{dBFS}} = 20 \log_{10}\!\big(\max(\text{RMS}, 10^{-9})\big)
 $$
 
 Mức chặn dưới `1e-9` tránh `log10(0) = -inf` trên khung toàn số 0 (`-180 dBFS`). Cần phân biệt rõ hai biến thể **dBFS**:
-- **Peak dBFS** ($20 \log_{10}(\max |x[n]|)$): `0 dBFS` ứng với biên độ đỉnh $1.0$ (ngưỡng clipping); `-1.0 dBFS` ứng với biên độ đỉnh $10^{-1/20} \approx 0.891$ — chừa khoảng dự trữ (*headroom*) tránh tràn biên độ khi resampling hoặc nén lại.
+- **Peak dBFS** ($20 \log_{10}(\max |x[n]|)$): `0 dBFS` ứng với biên độ đỉnh $1.0$ (ngưỡng clipping); `-1.0 dBFS` ứng với biên độ đỉnh $10^{-1/20} \approx 0.891$ - chừa khoảng dự trữ (*headroom*) tránh tràn biên độ khi resampling hoặc nén lại.
 - **RMS dBFS** ($20 \log_{10}(\text{RMS})$): đo năng lượng trung bình khung; ví dụ một sóng sin toàn thang có peak `0 dBFS` nhưng RMS là **`-3.01 dBFS`** ($1/\sqrt{2}$). Ngưỡng `-35 dBFS` trong `signal_prep.py` dùng **RMS dBFS** để tách tiếng nói/khoảng lặng cho audio phòng thu.
 
 Trong production speech nhiều người nói, **peak normalization** rất nhạy với một tiếng bật hơi/pop duy nhất (có thể kéo cả câu nói tụt âm lượng 10–15 dB); do đó người ta thường kết hợp **DC offset removal** (`x - mean(x)`) và **LUFS loudness normalization** (chuẩn ITU-R BS.1770 / EBU R128, ví dụ `-23` đến `-18 LUFS` kèm true-peak limiter). Ngoài ra, với audio **stereo 2 kênh** từ tổng đài (Agent kênh trái / Customer kênh phải), hãy **tách kênh thành 2 bản ghi riêng** thay vì lấy trung bình `mean(axis=1)` kẻo làm chồng chéo hai người nói hoặc triệt pha!
@@ -95,7 +95,7 @@ for s, e in raw_segments:
 ```
 
 Lưu ý:
-- Kiểm tra `if peak > 1e-8:` tránh khuếch đại mảng toàn số 0. Tuy nhiên với bản ghi micro tắt có nhiễu nền nhỏ (~`0.001`), `peak > 1e-8` vẫn khuếch đại tiếng xì lên `-1.0 dBFS` — vì vậy **luôn chạy bước QA loại `near_silent` (Module 04) TRƯỚC khi peak-normalize**!
+- Kiểm tra `if peak > 1e-8:` tránh khuếch đại mảng toàn số 0. Tuy nhiên với bản ghi micro tắt có nhiễu nền nhỏ (~`0.001`), `peak > 1e-8` vẫn khuếch đại tiếng xì lên `-1.0 dBFS` - vì vậy **luôn chạy bước QA loại `near_silent` (Module 04) TRƯỚC khi peak-normalize**!
 
 ## 4. Thực nghiệm chạy thật
 
@@ -155,7 +155,7 @@ fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10.0, 5.2), sharex=True)
 ax1.plot(t_wav, clean_wav, color="#0d6efd", linewidth=0.6, alpha=0.9)
 for s, e in segments:
     ax1.axvspan(s, e, color="#198754", alpha=0.20, label="Vùng VAD giữ lại")
-ax1.set_title(f"Waveform & Vùng Speech VAD — {clean_rec['utterance_id']}")
+ax1.set_title(f"Waveform & Vùng Speech VAD - {clean_rec['utterance_id']}")
 ax1.set_ylabel("Amplitude")
 handles, labels = ax1.get_legend_handles_labels()
 if handles:
@@ -200,7 +200,7 @@ for thr in [-45.0, -35.0, -25.0, -18.0]:
     )
 ```
 
-**Điều cần quan sát:** Trên `asr_noisy`, các ngưỡng `-45`, `-35` và `-25 dBFS` đều cắt được `0.0%` vì mức ồn nền liên tục nằm cao hơn `-25 dBFS`. Đây là giới hạn cố hữu của Energy VAD thuần năng lượng — trên dữ liệu thực địa ồn, cần chuyển sang bộ VAD học máy (ví dụ Silero VAD).
+**Điều cần quan sát:** Trên `asr_noisy`, các ngưỡng `-45`, `-35` và `-25 dBFS` đều cắt được `0.0%` vì mức ồn nền liên tục nằm cao hơn `-25 dBFS`. Đây là giới hạn cố hữu của Energy VAD thuần năng lượng - trên dữ liệu thực địa ồn, cần chuyển sang bộ VAD học máy (ví dụ Silero VAD).
 
 ::: {.callout-warning}
 ## Cạm bẫy thực tế & Cách phát hiện
@@ -239,4 +239,4 @@ for thr in [-45.0, -35.0, -25.0, -18.0]:
 ## 7. Tài liệu tham khảo
 
 - ⭐ **Oppenheim, A. V. & Schafer, R. W. (2009).** *Discrete-Time Signal Processing* (3rd ed.). Pearson (lý thuyết lấy mẫu, aliasing và lọc polyphase FIR).
-- **SciPy Documentation** — `scipy.signal.resample_poly`.
+- **SciPy Documentation** - `scipy.signal.resample_poly`.

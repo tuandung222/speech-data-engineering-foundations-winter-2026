@@ -1,5 +1,5 @@
 ---
-title: "Speech Data Quality Report — Dual-Track ASR & TTS"
+title: "Speech Data Quality Report - Dual-Track ASR & TTS"
 subtitle: "Báo cáo tự động sinh cho lần chạy 2026-12-20"
 ---
 
@@ -21,7 +21,7 @@ và xuất bản lên GitHub Pages qua GitHub Actions.
 | **Đầu ra giữ lại** | **39 (81.25%)** | **24 (50.0%)** |
 | **Tổng thời lượng sạch (s)** | **125.17 s** | **77.76 s** |
 
-### Chi tiết lý do loại Acoustic QA — ASR Track
+### Chi tiết lý do loại Acoustic QA - ASR Track
 
 | Lý do | Số clip |
 | --- | ---: |
@@ -29,7 +29,7 @@ và xuất bản lên GitHub Pages qua GitHub Actions.
 | `non_mono` | 1 |
 | `too_short` | 1 |
 
-### Chi tiết lý do loại Acoustic QA — TTS Track
+### Chi tiết lý do loại Acoustic QA - TTS Track
 
 | Lý do | Số clip |
 | --- | ---: |
@@ -40,7 +40,7 @@ và xuất bản lên GitHub Pages qua GitHub Actions.
 | `non_mono` | 1 |
 | `too_short` | 1 |
 
-## 2. Speaker-Disjoint Split (TTS Track — Zero Leakage)
+## 2. Speaker-Disjoint Split (TTS Track - Zero Leakage)
 
 | Tập | Số utterance | Tổng thời lượng (s) | Số speaker |
 | --- | ---: | ---: | ---: |

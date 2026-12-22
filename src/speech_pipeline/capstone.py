@@ -77,7 +77,7 @@ def _render_report_qmd(
     pad_rows = "\n".join(r for r in (naive_row, sorted_row, bucket_row) if r)
 
     return f"""---
-title: "Speech Data Quality Report — Dual-Track ASR & TTS"
+title: "Speech Data Quality Report - Dual-Track ASR & TTS"
 subtitle: "Báo cáo tự động sinh cho lần chạy {run_date}"
 ---
 
@@ -99,19 +99,19 @@ và xuất bản lên GitHub Pages qua GitHub Actions.
 | **Đầu ra giữ lại** | {asr_kept_cell} | {tts_kept_cell} |
 | **Tổng thời lượng sạch (s)** | **{a["total_duration_sec"]} s** | **{t["total_duration_sec"]} s** |
 
-### Chi tiết lý do loại Acoustic QA — ASR Track
+### Chi tiết lý do loại Acoustic QA - ASR Track
 
 | Lý do | Số clip |
 | --- | ---: |
 {asr_reasons}
 
-### Chi tiết lý do loại Acoustic QA — TTS Track
+### Chi tiết lý do loại Acoustic QA - TTS Track
 
 | Lý do | Số clip |
 | --- | ---: |
 {tts_reasons}
 
-## 2. Speaker-Disjoint Split (TTS Track — Zero Leakage)
+## 2. Speaker-Disjoint Split (TTS Track - Zero Leakage)
 
 | Tập | Số utterance | Tổng thời lượng (s) | Số speaker |
 | --- | ---: | ---: | ---: |

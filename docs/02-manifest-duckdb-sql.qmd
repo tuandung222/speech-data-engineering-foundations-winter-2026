@@ -1,5 +1,5 @@
 ---
-title: "Module 02 — Phân tích Speech Manifest bằng DuckDB SQL"
+title: "Module 02: Phân tích Speech Manifest bằng DuckDB SQL"
 subtitle: "Kiểm soát mất cân bằng speaker, duration buckets và phát hiện lỗi căn chỉnh audio–text (CPS)"
 ---
 
@@ -34,7 +34,7 @@ flowchart LR
     Duck --> CPS["CPS Outlier Detection<br/>LENGTH(transcript) / duration_sec"]
 ```
 
-Định nghĩa chỉ số tốc độ nói theo ký tự (**Characters Per Second — CPS**):
+Định nghĩa chỉ số tốc độ nói theo ký tự (**Characters Per Second - CPS**):
 
 $$
 \text{CPS} = \frac{\text{LENGTH}(\text{transcript})}{\text{duration\_sec}}
@@ -104,7 +104,7 @@ for r in spk_rows:
     )
 ```
 
-**Điều cần quan sát:** `spk_02` có `avg_cps = 34.18` — cao bất thường so với 7 speaker còn lại (~15–26 CPS) vì `spk_02` đang chứa đúng bản ghi `misaligned_fast` (`utt_046`, 115 CPS)!
+**Điều cần quan sát:** `spk_02` có `avg_cps = 34.18` - cao bất thường so với 7 speaker còn lại (~15–26 CPS) vì `spk_02` đang chứa đúng bản ghi `misaligned_fast` (`utt_046`, 115 CPS)!
 
 ### 4.2 Trực quan hóa Thời lượng Speaker & Biểu đồ phân tán Duration vs Transcript Length
 
@@ -195,7 +195,7 @@ for row in src_summary:
 ```
 
 **Điều cần quan sát:**
-- Hãy nhìn kỹ `utt_048 (nfd_unicode)`: truy vấn SQL thô gắn cờ **`CPS = 36.43` (`chars = 102`)** vì transcript của `utt_048` ở dạng **Unicode NFD**, khiến dấu thanh tách rời làm `LENGTH()` tăng từ **78** (NFC) lên **102** (NFD) — tăng hơn 30% giả tạo! Trong `curate_speech_corpus()` (Module 04), ta luôn chuẩn hóa NFC *trước* khi tính CPS nên `utt_048` đạt **`27.86 CPS`** và được giữ lại an toàn ở cả hai nhánh ASR và TTS.
+- Hãy nhìn kỹ `utt_048 (nfd_unicode)`: truy vấn SQL thô gắn cờ **`CPS = 36.43` (`chars = 102`)** vì transcript của `utt_048` ở dạng **Unicode NFD**, khiến dấu thanh tách rời làm `LENGTH()` tăng từ **78** (NFC) lên **102** (NFD) - tăng hơn 30% giả tạo! Trong `curate_speech_corpus()` (Module 04), ta luôn chuẩn hóa NFC *trước* khi tính CPS nên `utt_048` đạt **`27.86 CPS`** và được giữ lại an toàn ở cả hai nhánh ASR và TTS.
 - Cột `max_ch` làm lộ ngay nguồn `podcast_44k` chứa audio stereo 2 kênh (`44100 Hz`).
 
 ::: {.callout-warning}
@@ -235,4 +235,4 @@ for row in src_summary:
 ## 7. Tài liệu tham khảo
 
 - ⭐ **Raasveldt, M. & Mühleisen, H. (2019).** *DuckDB: an Embeddable Analytical Database*. ACM SIGMOD.
-- **Unicode Standard Annex #15** — *Unicode Normalization Forms* (NFC/NFD affecting character length).
+- **Unicode Standard Annex #15** - *Unicode Normalization Forms* (NFC/NFD affecting character length).

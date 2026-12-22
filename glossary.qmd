@@ -1,5 +1,5 @@
 ---
-title: "Từ điển thuật ngữ (Glossary) — Speech Data Engineering"
+title: "Từ điển thuật ngữ (Glossary) - Speech Data Engineering"
 subtitle: "Giải thích súc tích các thuật ngữ kỹ thuật cốt lõi trong ASR & TTS"
 ---
 
@@ -13,7 +13,7 @@ subtitle: "Giải thích súc tích các thuật ngữ kỹ thuật cốt lõi t
 | **Duration Bucketing** | Gom các utterance có độ dài gần nhau vào chung mini-batch (theo ngân sách khung `max_batch_sec`) để giảm lượng số 0 đệm (*padding waste*). |
 | **Effective Bandwidth** | Tần số $f_{95}$ mà dưới đó chứa 95% tổng công suất phổ FFT; dùng phát hiện tệp băng thông hẹp (8 kHz) bị upsample giả lên 24 kHz. |
 | **Energy VAD** | Voice Activity Detection dựa trên ngưỡng năng lượng khung RMS ngắn hạn (dBFS); nhanh và đơn giản trên audio sạch, kém bền trên nhiễu nền mạnh. |
-| **FLAC** | Free Lossless Audio Codec — định dạng nén âm thanh không mất dữ liệu (giải mã lại trùng khớp bit-exact với PCM gốc). |
+| **FLAC** | Free Lossless Audio Codec - định dạng nén âm thanh không mất dữ liệu (giải mã lại trùng khớp bit-exact với PCM gốc). |
 | **Frame / Hop** | Kích thước cửa sổ phân tích ngắn hạn (`frame_ms`, ví dụ 25 ms) và bước trượt giữa hai khung liên tiếp (`hop_ms`, ví dụ 10 ms). |
 | **Forced Alignment** | Quá trình căn chỉnh mốc thời gian của từng từ/âm vị trong transcript khớp với vị trí tương ứng trên waveform âm thanh. |
 | **Headroom** | Khoảng dự trữ biên độ dưới `0 dBFS` (ví dụ peak normalize ở `-1.0 dBFS` $\approx 0.891$) để tránh clipping khi mã hóa lại hoặc resampling. |
@@ -22,7 +22,7 @@ subtitle: "Giải thích súc tích các thuật ngữ kỹ thuật cốt lõi t
 | **NFC / NFD (Unicode UAX #15)** | Hai dạng chuẩn hóa Unicode: **NFC** ghép dấu thanh thành một codepoint tổ hợp sẵn (`ệ` = `U+1EC7`); **NFD** tách thành ký tự gốc và các dấu rời (`e` + `U+0323` + `U+0302`). |
 | **Nyquist–Shannon Theorem** | Định lý khẳng định tần số lấy mẫu $f_s$ phải thỏa bất đẳng thức ngặt $f_s > 2 f_{\max}$ để tái tạo chính xác tín hiệu băng thông giới hạn $f_{\max}$. |
 | **Padding Waste** | Tỷ lệ phần trăm thời lượng đệm số 0 thừa trong mini-batch: $100\% \times \left(1 - \frac{\sum d_i}{\sum_B \max(B)|B|}\right)$. |
-| **PCM (`PCM_16`)** | Pulse-Code Modulation — biểu diễn mẫu sóng tuyến tính không nén (16-bit integer `[-32768, 32767]` hoặc `float32 [-1.0, 1.0]`). |
+| **PCM (`PCM_16`)** | Pulse-Code Modulation - biểu diễn mẫu sóng tuyến tính không nén (16-bit integer `[-32768, 32767]` hoặc `float32 [-1.0, 1.0]`). |
 | **PCM SHA-256** | Mã băm SHA-256 tính trên dãy mẫu `int16` mono đã giải mã để khử trùng lặp âm thanh chính xác bất kể container (WAV vs FLAC). |
 | **Polyphase Resampling** | Kỹ thuật thay đổi tần số lấy mẫu theo tỉ lệ hữu tỉ `up/down` kết hợp bộ lọc FIR thông thấp hiệu quả (`scipy.signal.resample_poly`). |
 | **Sample Rate ($f_s$)** | Số mẫu sóng thu thập trong mỗi giây (Hz); phổ biến: 8 kHz (điện thoại G.711), 16 kHz (ASR), 22.05–48 kHz (TTS/studio). |

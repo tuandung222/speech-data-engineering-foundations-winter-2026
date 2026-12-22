@@ -18,7 +18,7 @@ format:
 - **ASR** và **TTS** đòi hỏi hai chuẩn dữ liệu *trái ngược nhau*.
 
 ::: {.notes}
-Nhấn mạnh từ đầu rằng đây là khóa học thực chiến thuần CPU — mọi phép đo tín hiệu, QA và sharding đều chạy thật ngay trên laptop và GitHub Actions.
+Nhấn mạnh từ đầu rằng đây là khóa học thực chiến thuần CPU - mọi phép đo tín hiệu, QA và sharding đều chạy thật ngay trên laptop và GitHub Actions.
 :::
 
 ## 2. ASR vs TTS: Đừng gộp chung 1 ngưỡng lọc!
@@ -70,6 +70,6 @@ flowchart LR
 
 ## 7. Đọc chi tiết & thực hành
 
-- Xem [Module 01 — Audio Formats & Sharding](../docs/01-audio-formats-sharding.qmd)
-- Xem [Module 02 — SQL Analytics trên Speech Manifest](../docs/02-manifest-duckdb-sql.qmd)
+- Xem [Module 01: Audio Formats & Sharding](../docs/01-audio-formats-sharding.qmd)
+- Xem [Module 02: SQL Analytics trên Speech Manifest](../docs/02-manifest-duckdb-sql.qmd)
 - Chạy ngay: `uv run python labs/lab01_audio_formats_sharding.py`

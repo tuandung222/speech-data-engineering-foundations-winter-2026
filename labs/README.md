@@ -1,4 +1,4 @@
-# Labs thực hành độc lập — Speech Data Engineering
+# Labs thực hành độc lập - Speech Data Engineering
 
 Chạy từng bài lab trực tiếp bằng `uv run python labs/<tên-file>.py`. Mọi file tạm đều được tạo trong `tempfile.TemporaryDirectory()` và tự dọn sau khi kết thúc.
 

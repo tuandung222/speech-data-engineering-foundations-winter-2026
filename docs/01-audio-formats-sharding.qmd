@@ -1,5 +1,5 @@
 ---
-title: "Module 01 — Audio Formats, Codecs & WebDataset Sharding"
+title: "Module 01: Audio Formats, Codecs & WebDataset Sharding"
 subtitle: "Định lý Nyquist–Shannon, WAV/FLAC/OGG, WebDataset .tar shards và Parquet binary FLAC"
 ---
 
@@ -44,7 +44,7 @@ $$
 \text{Bytes/giây} = f_s \times \frac{\text{bit\_depth}}{8} \times \text{channels}
 $$
 
-Tính tay chính xác cho **1 giờ (3,600 s) audio mono 24 kHz, 16-bit** — phân biệt rõ **hệ 10 (MB/GB)** và **hệ 2 (MiB/GiB)**:
+Tính tay chính xác cho **1 giờ (3,600 s) audio mono 24 kHz, 16-bit** - phân biệt rõ **hệ 10 (MB/GB)** và **hệ 2 (MiB/GiB)**:
 - Số bytes: $24{,}000 \times 2 \times 1 \times 3{,}600 = 172{,}800{,}000\text{ B}$.
 - Theo hệ thập phân ($1\text{ MB} = 10^6\text{ B}$): **`172.8 MB/giờ`** (`1,000 giờ = 172.8 GB`).
 - Theo hệ nhị phân ($1\text{ MiB} = 2^{20}\text{ B}$): **`164.79 MiB/giờ`** (`1,000 giờ = 160.93 GiB`).
@@ -169,7 +169,7 @@ read_ms = [r["read_ms"] for r in results]
 
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.0))
 bars1 = ax1.bar(names, sizes, color=["#6c757d", "#0d6efd", "#198754", "#0dcaf0", "#6f42c1"])
-ax1.set_title("Tổng dung lượng (16 clips mẫu) — nhỏ hơn là tốt hơn")
+ax1.set_title("Tổng dung lượng (16 clips mẫu) - nhỏ hơn là tốt hơn")
 ax1.set_ylabel("Kích thước (KB)")
 ax1.bar_label(bars1, fmt="%.0f KB", padding=3, fontsize=8)
 ax1.set_ylim(0, max(sizes) * 1.18)

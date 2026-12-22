@@ -1,5 +1,5 @@
 ---
-title: "Module 03 & 04 — Signal Prep, VAD & Acoustic QA"
+title: "Module 03 & 04 - Signal Prep, VAD & Acoustic QA"
 subtitle: "Polyphase Resampling, dBFS, Energy VAD, phát hiện Fake 24 kHz & PCM SHA-256"
 format:
   revealjs:
@@ -66,6 +66,6 @@ Nhắc học viên phân biệt Peak dBFS vs RMS dBFS và luôn đo QA trước 
 
 ## 7. Đọc chi tiết & thực hành
 
-- [Module 03 — Signal Prep & VAD](../docs/03-signal-prep-vad.qmd)
-- [Module 04 — Acoustic QA & Audio Dedup](../docs/04-acoustic-qa-dedup.qmd)
+- [Module 03: Signal Prep & VAD](../docs/03-signal-prep-vad.qmd)
+- [Module 04: Acoustic QA & Audio Dedup](../docs/04-acoustic-qa-dedup.qmd)
 - Chạy: `uv run python labs/lab04_asr_vs_tts_curation.py`

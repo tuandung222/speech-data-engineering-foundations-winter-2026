@@ -1,5 +1,5 @@
 ---
-title: "Module 05 & 06 — Vietnamese TN & Speaker-Disjoint Splits"
+title: "Module 05 & 06 - Vietnamese TN & Speaker-Disjoint Splits"
 subtitle: "Bẫy Unicode NFD vs NFC, tách nhánh TTS/ASR, WER/CER & Zero Speaker Leakage"
 format:
   revealjs:
@@ -13,7 +13,7 @@ format:
 ## 1. Kẻ phá hoại thầm lặng: Unicode NFD vs NFC
 
 - Mắt người nhìn giống hệt nhau: `"ệ"` (NFC) vs `"ệ"` (NFD).
-- **NFD (UAX #15, macOS/PDF):** `['U+0065', 'U+0323', 'U+0302']` (`ccc`: `0, 220, 230` — độ dài `3`).
+- **NFD (UAX #15, macOS/PDF):** `['U+0065', 'U+0323', 'U+0302']` (`ccc`: `0, 220, 230` - độ dài `3`).
 - **NFC (Linux/Web):** `['U+1EC7']` (độ dài `1`).
 - Trên bản ghi thật `utt_048`: `NFD = 102` vs `NFC = 78` codepoints → **`naive CER = 0.5000` (50% lỗi giả!)**.
 
@@ -70,6 +70,6 @@ Nhắc thêm hai bẫy thực chiến: (1) dấu thanh kiểu cũ vs kiểu mớ
 
 ## 7. Đọc chi tiết & thực hành
 
-- [Module 05 — Vietnamese TN & WER/CER](../docs/05-text-norm-wer-cer.qmd)
-- [Module 06 — Schema & Speaker-Disjoint Splits](../docs/06-schemas-speaker-splits.qmd)
+- [Module 05: Vietnamese TN & WER/CER](../docs/05-text-norm-wer-cer.qmd)
+- [Module 06: Schema & Speaker-Disjoint Splits](../docs/06-schemas-speaker-splits.qmd)
 - Chạy: `uv run python labs/lab05_vietnamese_tn_and_alignment.py`

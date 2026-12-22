@@ -1,5 +1,5 @@
 ---
-title: "Module 07 & 08 — Duration Bucketing & Speech DataOps"
+title: "Module 07 & 08 - Duration Bucketing & Speech DataOps"
 subtitle: "Giảm Padding Waste GPU, DuckDB ACID Catalog Sync & Dual-Track Capstone CI/CD"
 format:
   revealjs:
@@ -17,7 +17,7 @@ $$
 $$
 
 - Xáo trộn ngẫu nhiên 1 clip `1.2s` chung batch với 1 clip `12s` -> toàn bộ batch pad lên `12s`!
-- **Mô phỏng đo thật trong repo (`simulate_padding_efficiency` — tách sort vs batch size):**
+- **Mô phỏng đo thật trong repo (`simulate_padding_efficiency` - tách sort vs batch size):**
   - 80 clips (`budget=24s`): `naive 58.07%` (10b) → `sorted_fixed 11.12%` (10b) → **`bucketed 5.71%`** (16b).
   - ASR thật (39 clips, `budget=14s`): `naive 15.97%` → `sorted_fixed 4.05%` → **`bucketed 1.53%`**.
   - TTS thật (24 clips, `budget=14s`): `naive 15.99%` → `sorted_fixed 6.0%` → **`bucketed 2.68%`**.
@@ -81,6 +81,6 @@ flowchart LR
 
 ## 7. Đọc chi tiết & thực hành
 
-- [Module 07 — Bucketing & Catalog Sync](../docs/07-bucketing-catalog-sync.qmd)
-- [Module 08 — Capstone Dual-Track & CI/CD](../docs/08-capstone-speech-e2e.qmd)
+- [Module 07: Bucketing & Catalog Sync](../docs/07-bucketing-catalog-sync.qmd)
+- [Module 08: Capstone Dual-Track & CI/CD](../docs/08-capstone-speech-e2e.qmd)
 - Chạy: `make capstone && make labs && make test`

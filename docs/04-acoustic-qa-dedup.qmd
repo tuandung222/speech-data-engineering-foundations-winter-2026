@@ -1,5 +1,5 @@
 ---
-title: "Module 04 — Acoustic QA & Khử trùng lặp âm thanh"
+title: "Module 04: Acoustic QA & Khử trùng lặp âm thanh"
 subtitle: "SNR (P90/P10), Clipping, phát hiện Fake 24 kHz qua Effective Bandwidth, PCM SHA-256 & ASR vs TTS"
 ---
 
@@ -143,8 +143,8 @@ for item in measured:
 ```
 
 **Điều cần quan sát:**
-- `fake_24k` có `sr=24000` và `snr=43.7 dB` (rất sạch!) nhưng `bw = 2403.9 Hz` — thấp hơn rõ rệt so với `clean_studio` (`bw = 6928.0 Hz`).
-- `near_silent` có `bw = 11439.5 Hz` cao bất thường vì tín hiệu toàn **nhiễu trắng Gaussian trải phẳng toàn dải Nyquist** (`0–12 kHz`) — minh chứng rằng không được chỉ dùng 1 chỉ số đơn lẻ mà phải kiểm tra kết hợp `rms_dbfs` (`-60.04 dB`) và `snr_db` (`0.8 dB`).
+- `fake_24k` có `sr=24000` và `snr=43.7 dB` (rất sạch!) nhưng `bw = 2403.9 Hz` - thấp hơn rõ rệt so với `clean_studio` (`bw = 6928.0 Hz`).
+- `near_silent` có `bw = 11439.5 Hz` cao bất thường vì tín hiệu toàn **nhiễu trắng Gaussian trải phẳng toàn dải Nyquist** (`0–12 kHz`) - minh chứng rằng không được chỉ dùng 1 chỉ số đơn lẻ mà phải kiểm tra kết hợp `rms_dbfs` (`-60.04 dB`) và `snr_db` (`0.8 dB`).
 
 ### 4.2 Trực quan hóa Bản đồ Acoustic QA & Phễu lọc kép ASR vs TTS
 
@@ -268,6 +268,6 @@ for stats in (asr_stats, tts_stats):
 
 ## 7. Tài liệu tham khảo
 
-- ⭐ **ITU-T Recommendation G.711** — Đặc tả mã hóa thoại PSTN băng hẹp 8 kHz.
+- ⭐ **ITU-T Recommendation G.711** - Đặc tả mã hóa thoại PSTN băng hẹp 8 kHz.
 - ⭐ **Reddy, C. K. A., Gopal, V. & Cutler, R. (2021).** *DNSMOS: A Non-Intrusive Perceptual Objective Speech Quality Metric*. ICASSP.
 - **Mittag, G. et al. (2021).** *NISQA: A Deep CNN-Self-Attention Model for Multidimensional Speech Quality Prediction*. Interspeech.

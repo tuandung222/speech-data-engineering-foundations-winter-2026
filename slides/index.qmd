@@ -1,16 +1,16 @@
 ---
-title: "Bộ Slide Giảng Dạy — Speech Data Engineering (Reveal.js)"
-subtitle: "Xây dựng trực tiếp từ Quarto — deploy tự động lên GitHub Pages"
+title: "Bộ Slide Giảng Dạy - Speech Data Engineering (Reveal.js)"
+subtitle: "Xây dựng trực tiếp từ Quarto - deploy tự động lên GitHub Pages"
 ---
 
 ## Danh sách 4 bộ Slide
 
 | Bộ slide | Phạm vi Module | Nội dung trọng tâm | Thời lượng |
 | --- | --- | --- | --- |
-| [01 — Tổng quan: Speech DE & WebDataset Sharding](intro-speech-de.qmd) | Mở đầu, 01 & 02 | Khác biệt ASR vs TTS, Nyquist, FLAC vs WAV, `.tar` shards & DuckDB manifest | ~30 phút |
-| [02 — Signal Prep, VAD & Acoustic QA](module-03-vad-acoustic-qa.qmd) | Module 03 & 04 | Polyphase resampling, dBFS, Energy VAD, bắt fake 24 kHz & PCM SHA-256 | ~35 phút |
-| [03 — Vietnamese Text Norm & Speaker-Disjoint Splits](module-05-text-norm-leakage.qmd) | Module 05 & 06 | Bẫy NFD vs NFC, tách nhánh TTS/ASR, WER/CER & zero speaker leakage | ~35 phút |
-| [04 — Duration Bucketing & Speech DataOps](module-07-bucketing-ops.qmd) | Module 07 & 08 | Padding waste, DuckDB ACID catalog sync, Dual-track Capstone & GitHub Actions | ~35 phút |
+| [01 - Tổng quan: Speech DE & WebDataset Sharding](intro-speech-de.qmd) | Mở đầu, 01 & 02 | Khác biệt ASR vs TTS, Nyquist, FLAC vs WAV, `.tar` shards & DuckDB manifest | ~30 phút |
+| [02 - Signal Prep, VAD & Acoustic QA](module-03-vad-acoustic-qa.qmd) | Module 03 & 04 | Polyphase resampling, dBFS, Energy VAD, bắt fake 24 kHz & PCM SHA-256 | ~35 phút |
+| [03 - Vietnamese Text Norm & Speaker-Disjoint Splits](module-05-text-norm-leakage.qmd) | Module 05 & 06 | Bẫy NFD vs NFC, tách nhánh TTS/ASR, WER/CER & zero speaker leakage | ~35 phút |
+| [04 - Duration Bucketing & Speech DataOps](module-07-bucketing-ops.qmd) | Module 07 & 08 | Padding waste, DuckDB ACID catalog sync, Dual-track Capstone & GitHub Actions | ~35 phút |
 
 ::: {.callout-tip}
 ## Phím tắt trình chiếu Reveal.js

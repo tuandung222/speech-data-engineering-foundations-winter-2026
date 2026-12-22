@@ -1,5 +1,5 @@
 ---
-title: "Module 05 — Text Normalization tiếng Việt & Đánh giá WER/CER"
+title: "Module 05: Text Normalization tiếng Việt & Đánh giá WER/CER"
 subtitle: "Bẫy Unicode NFD vs NFC (UAX #15), tách 2 nhánh TN cho TTS vs ASR và khoảng cách Levenshtein"
 ---
 
@@ -7,7 +7,7 @@ subtitle: "Bẫy Unicode NFD vs NFC (UAX #15), tách 2 nhánh TN cho TTS vs ASR 
 
 ::: {.callout-note}
 ## Mục tiêu bài học
-- Giải thích được cơ chế **Unicode NFD vs NFC** theo chuẩn **UAX #15** (bao gồm thứ tự `Canonical Combining Class — CCC`) và đo được lỗi CER giả (`0.5000`) trên bản ghi `utt_048`.
+- Giải thích được cơ chế **Unicode NFD vs NFC** theo chuẩn **UAX #15** (bao gồm thứ tự `Canonical Combining Class - CCC`) và đo được lỗi CER giả (`0.5000`) trên bản ghi `utt_048`.
 - Thiết kế và phân biệt rõ **2 nhánh Text Normalization (TN)** cho tiếng Việt: **TTS** (mở rộng số/ngày/đơn vị/viết tắt, **giữ dấu câu** cho ngắt nhịp) và **ASR** (lowercase, **bỏ dấu câu** cho CTC / đánh giá WER-CER).
 - Cài đặt và đối chiếu công thức **WER** / **CER** bằng thuật toán quy hoạch động **Levenshtein** (1966).
 :::
@@ -16,7 +16,7 @@ subtitle: "Bẫy Unicode NFD vs NFC (UAX #15), tách 2 nhánh TN cho TTS vs ASR 
 
 Với dữ liệu văn bản tiếng Việt thu thập từ macOS, PDF hoặc form web cũ, hai chuỗi nhìn bằng mắt giống hệt nhau vẫn có thể khác nhau hoàn toàn ở mức mã Unicode codepoint:
 
-- **Dạng NFD (*Normalization Form Canonical Decomposition*):** chữ `ệ` được tách thành **3 codepoints**: chữ gốc `e` (`U+0065`, `ccc=0`), dấu nặng dưới `̣` (`U+0323`, `ccc=220`), và dấu mũ trên `̂` (`U+0302`, `ccc=230`). Theo chuẩn **Unicode UAX #15**, các dấu kết hợp phải được sắp theo giá trị **Canonical Combining Class (`ccc`)** tăng dần — vì vậy `U+0323` (`220`) đứng *trước* `U+0302` (`230`).
+- **Dạng NFD (*Normalization Form Canonical Decomposition*):** chữ `ệ` được tách thành **3 codepoints**: chữ gốc `e` (`U+0065`, `ccc=0`), dấu nặng dưới `̣` (`U+0323`, `ccc=220`), và dấu mũ trên `̂` (`U+0302`, `ccc=230`). Theo chuẩn **Unicode UAX #15**, các dấu kết hợp phải được sắp theo giá trị **Canonical Combining Class (`ccc`)** tăng dần - vì vậy `U+0323` (`220`) đứng *trước* `U+0302` (`230`).
 - **Dạng NFC (*Normalization Form Canonical Composition*):** chữ `ệ` được tổ hợp sẵn thành **1 codepoint duy nhất** `U+1EC7` (`ccc=0`).
 
 Hậu quả kỹ thuật hoàn toàn đo đếm được:
@@ -38,7 +38,7 @@ flowchart LR
 
 ### 2.1 Khoảng cách Levenshtein & định nghĩa WER / CER
 
-Cho hai dãy token $a = (a_1, \dots, a_N)$ (tham chiếu — *reference*) và $b = (b_1, \dots, b_M)$ (dự đoán — *hypothesis*), khoảng cách Levenshtein $D(a, b)$ là số phép biến đổi tối thiểu gồm thay thế ($S$), xóa ($D$) và chèn ($I$) để biến $a$ thành $b$:
+Cho hai dãy token $a = (a_1, \dots, a_N)$ (tham chiếu - *reference*) và $b = (b_1, \dots, b_M)$ (dự đoán - *hypothesis*), khoảng cách Levenshtein $D(a, b)$ là số phép biến đổi tối thiểu gồm thay thế ($S$), xóa ($D$) và chèn ($I$) để biến $a$ thành $b$:
 
 $$
 dp[i][j] = \begin{cases}
@@ -263,7 +263,7 @@ print(f"\nAudit NFD: {len(nfd_hits)}/{len(manifest)} bản ghi cần chuẩn hó
 
 ## 7. Tài liệu tham khảo
 
-- ⭐ **Unicode Consortium — UAX #15:** *Unicode Normalization Forms* (NFC, NFD và Canonical Combining Class).
+- ⭐ **Unicode Consortium - UAX #15:** *Unicode Normalization Forms* (NFC, NFD và Canonical Combining Class).
 - ⭐ **Sproat, R. & Jaitly, N. (2016).** *RNN Approaches to Text Normalization: A Challenge*. arXiv:1611.00068.
 - **Levenshtein, V. I. (1966).** *Binary codes capable of correcting deletions, insertions, and reversals*. Soviet Physics Doklady.
 

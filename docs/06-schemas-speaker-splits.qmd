@@ -1,5 +1,5 @@
 ---
-title: "Module 06 — Schema Contract & Speaker-Disjoint Splits"
+title: "Module 06: Schema Contract & Speaker-Disjoint Splits"
 subtitle: "Hợp đồng dữ liệu Pydantic v2, mẫu DLQ và chia train/val/test không rò rỉ giọng người nói"
 ---
 
@@ -17,7 +17,7 @@ subtitle: "Hợp đồng dữ liệu Pydantic v2, mẫu DLQ và chia train/val/t
 Trong các bài toán âm thanh nhiều người nói (*multi-speaker ASR* và *multi-speaker/zero-shot TTS*), hai lỗi cấu trúc dữ liệu thường gây sai lệch nghiêm trọng nhất ở giai đoạn đánh giá:
 
 1. **Hợp đồng metadata lỏng lẻo:** một vài bản ghi `channels=2` (stereo chưa downmix), `region` gõ sai chính tả, `transcript` toàn khoảng trắng hoặc `pcm_sha256` không đủ 64 ký tự hex lọt vào shard huấn luyện và làm sập DataLoader sau nhiều giờ chạy GPU.
-2. **Rò rỉ người nói (*speaker leakage*):** nếu gọi chia ngẫu nhiên theo `utterance_id` trên tập $K$ người nói (với $m$ câu mỗi người), xác suất một người nói xuất hiện ở cả `train` lẫn `test` rất cao — mô hình chỉ cần ghi nhớ đặc trưng giọng/micro của người nói trong `train` để đạt điểm ảo trên `test`, thay vì tổng quát hóa sang giọng người mới.
+2. **Rò rỉ người nói (*speaker leakage*):** nếu gọi chia ngẫu nhiên theo `utterance_id` trên tập $K$ người nói (với $m$ câu mỗi người), xác suất một người nói xuất hiện ở cả `train` lẫn `test` rất cao - mô hình chỉ cần ghi nhớ đặc trưng giọng/micro của người nói trong `train` để đạt điểm ảo trên `test`, thay vì tổng quát hóa sang giọng người mới.
 
 ## 2. Bản chất kỹ thuật: Data Contract & Greedy Speaker-Disjoint Split
 
@@ -48,12 +48,12 @@ $$
 
 đồng thời tổng thời lượng $T_d = \sum_{u \in U_d} \text{duration}(u)$ xấp xỉ mục tiêu $r_d \cdot T_{\text{total}}$ với $(r_{\text{train}}, r_{\text{val}}, r_{\text{test}}) = (0.70, 0.15, 0.15)$.
 
-Bài toán phân hoạch cân bằng tổng trọng số này là bài toán **NP-hard** (biến thể của *multi-way number partitioning*), nên repo dùng heuristic tất định (**deterministic greedy LPT — Longest Processing Time first**):
+Bài toán phân hoạch cân bằng tổng trọng số này là bài toán **NP-hard** (biến thể của *multi-way number partitioning*), nên repo dùng heuristic tất định (**deterministic greedy LPT - Longest Processing Time first**):
 
 1. Nhóm utterance theo `speaker_id` và tính tổng thời lượng mỗi speaker.
 2. Sắp xếp speaker giảm dần theo tổng thời lượng, phá hòa theo `speaker_id` tăng dần (`(-dur, speaker_id)`) để kết quả **tái lập 100%** giữa các lần chạy.
-3. Gán nguyên cụm speaker vào phân vùng có **tỷ lệ thiếu hụt tương đối** `(targets[s] - current[s]) / max(targets[s], 1e-9)` lớn nhất (phá hòa theo `targets[s]` lớn hơn) — tránh dồn hết speaker lớn vào `train` gây rỗng `test`!
-4. Gọi `assert_no_speaker_leakage(splits)` — nếu phát hiện bất kỳ speaker nào nằm ở 2 split thì ném `ValueError` ngay.
+3. Gán nguyên cụm speaker vào phân vùng có **tỷ lệ thiếu hụt tương đối** `(targets[s] - current[s]) / max(targets[s], 1e-9)` lớn nhất (phá hòa theo `targets[s]` lớn hơn) - tránh dồn hết speaker lớn vào `train` gây rỗng `test`!
+4. Gọi `assert_no_speaker_leakage(splits)` - nếu phát hiện bất kỳ speaker nào nằm ở 2 split thì ném `ValueError` ngay.
 
 ### 2.2 Tại sao `validate_utterance_records()` tách riêng DLQ thay vì `raise`?
 
@@ -217,7 +217,7 @@ assert_no_speaker_leakage(asr_splits)
 assert_no_speaker_leakage(tts_splits)
 
 for label, splits in (("ASR (39 utts)", asr_splits), ("TTS (24 utts)", tts_splits)):
-    print(f"=== {label} — 0% SPEAKER LEAKAGE ===")
+    print(f"=== {label} - 0% SPEAKER LEAKAGE ===")
     for name, rows in splits.items():
         spks = sorted({r["speaker_id"] for r in rows})
         dur = sum(float(r["duration_sec"]) for r in rows)
@@ -247,7 +247,7 @@ plt.show()
 **Điều cần quan sát:**
 - Nhánh ASR (`39` utts / `125.17s`): `train` = `24` utts (`78.40s`, 5 speakers), `val` = `5` utts (`17.19s`, `spk_04`), `test` = `10` utts (`29.58s`, `spk_01`, `spk_06`).
 - Nhánh TTS (`24` utts / `77.76s`): `train` = `16` utts (`49.95s`, 5 speakers), `val` = `3` utts (`11.05s`, `spk_03`), `test` = `5` utts (`16.76s`, `spk_04`, `spk_08`).
-- Vì tập mẫu chỉ có `8` speaker nên tỷ lệ thời lượng thực tế lệch nhẹ quanh `(70/15/15)` — khi số lượng speaker tăng (ví dụ hàng trăm speaker như trong LibriSpeech của Panayotov et al., 2015), thuật toán greedy tiến rất sát mục tiêu.
+- Vì tập mẫu chỉ có `8` speaker nên tỷ lệ thời lượng thực tế lệch nhẹ quanh `(70/15/15)` - khi số lượng speaker tăng (ví dụ hàng trăm speaker như trong LibriSpeech của Panayotov et al., 2015), thuật toán greedy tiến rất sát mục tiêu.
 
 ### 4.3 Kiểm chứng `assert_no_speaker_leakage()` chặn rò rỉ tức thì
 
@@ -300,6 +300,6 @@ except ValueError as err:
 
 ## 7. Tài liệu tham khảo
 
-- ⭐ **Pydantic v2 Documentation** — *Validation, Literal Constraints, and Custom Field Validators* (docs.pydantic.dev).
+- ⭐ **Pydantic v2 Documentation** - *Validation, Literal Constraints, and Custom Field Validators* (docs.pydantic.dev).
 - ⭐ **Panayotov, V., Chen, G., Povey, D. & Khudanpur, S. (2015).** *LibriSpeech: An ASR corpus based on public domain audio books*. ICASSP (nguyên tắc tách speaker rõ ràng giữa `train`, `dev` và `test`).
-- **Kleppmann, M. (2017).** *Designing Data-Intensive Applications* (O'Reilly) — Chương 4 (Encoding and Evolution) & Chương 10 (Batch Processing).
+- **Kleppmann, M. (2017).** *Designing Data-Intensive Applications* (O'Reilly) - Chương 4 (Encoding and Evolution) & Chương 10 (Batch Processing).

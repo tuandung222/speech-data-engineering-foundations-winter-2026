@@ -1,5 +1,5 @@
 ---
-title: "Giáo trình chi tiết — Speech Data Engineering"
+title: "Giáo trình chi tiết - Speech Data Engineering"
 subtitle: "Chuẩn đầu ra, bài thực hành và bảng tự kiểm năng lực ASR & TTS"
 ---
 
@@ -11,42 +11,42 @@ subtitle: "Chuẩn đầu ra, bài thực hành và bảng tự kiểm năng l�
 
 ## 2. Chi tiết 8 Module
 
-### Module 01 — Audio Formats, Codecs & WebDataset Sharding (~2.0 giờ)
+### Module 01: Audio Formats, Codecs & WebDataset Sharding (~2.0 giờ)
 - Hiểu định lý Nyquist, bit depth (`PCM_16`), chênh lệch dung lượng WAV vs FLAC (lossless) vs OGG Vorbis (lossy).
 - Đóng gói dữ liệu dạng cặp `<utt_id>.flac` + `<utt_id>.json` thành **WebDataset `.tar` shards** và thử nghiệm lưu bytes FLAC trong Parquet.
 - Code: `src/speech_pipeline/audio_formats.py`, `labs/lab01_audio_formats_sharding.py`.
 
-### Module 02 — SQL Analytics trên Speech Manifest (~2.0 giờ)
+### Module 02: SQL Analytics trên Speech Manifest (~2.0 giờ)
 - Dùng DuckDB truy vấn manifest JSONL/Parquet: phân bố thời lượng theo speaker (`SUM() OVER ()`), histogram độ dài (`<1s`, `1–3s`, `3–6s`, `>6s`), và phát hiện cặp audio–text bị lệch bằng **chars/sec (CPS)**.
 - Code: `src/speech_pipeline/manifest_analytics.py`.
 
-### Module 03 — Chuẩn hóa tín hiệu & Energy VAD (~2.5 giờ)
+### Module 03: Chuẩn hóa tín hiệu & Energy VAD (~2.5 giờ)
 - Stereo->Mono downmix, polyphase FIR resampling (`scipy.signal.resample_poly`), peak normalization theo **dBFS**.
 - Triển khai Energy VAD (`frame_ms=25`, `hop_ms=10`, `pad_ms=120`) và cắt gọn khoảng lặng đầu/cuối.
 - Code: `src/speech_pipeline/signal_prep.py`.
 
-### Module 04 — Acoustic QA & Khử trùng lặp âm thanh (~3.0 giờ)
+### Module 04: Acoustic QA & Khử trùng lặp âm thanh (~3.0 giờ)
 - Đo objective metrics không cần neural model: RMS dBFS, clipping ratio, silence ratio, SNR ước lượng ($P_{90}/P_{10}$), **effective bandwidth** (phát hiện fake 24 kHz upsampled!) và **PCM SHA-256**.
 - So sánh trực tiếp 2 profile: **`ASR_PROFILE`** (khoan dung) vs **`TTS_PROFILE`** (phòng thu khắt khe).
 - Code: `src/speech_pipeline/acoustic_qa.py`, `labs/lab04_asr_vs_tts_curation.py`.
 
-### Module 05 — Text Normalization tiếng Việt & WER/CER (~2.5 giờ)
+### Module 05: Text Normalization tiếng Việt & WER/CER (~2.5 giờ)
 - Bẫy **Unicode NFD vs NFC** làm sai lệch CER trên văn bản tiếng Việt!
 - Tách 2 nhánh chuẩn hóa: **TTS** (mở rộng số/ngày/đơn vị/viết tắt, **giữ dấu câu** cho prosody) vs **ASR** (lowercase, **bỏ dấu câu** cho CTC/WER).
 - Cài đặt chính xác khoảng cách Levenshtein tính **WER** và **CER**.
 - Code: `src/speech_pipeline/text_norm.py`, `labs/lab05_vietnamese_tn_and_alignment.py`.
 
-### Module 06 — Schema Contract & Speaker-Disjoint Splits (~2.5 giờ)
+### Module 06: Schema Contract & Speaker-Disjoint Splits (~2.5 giờ)
 - Data Contract bằng Pydantic v2 (`UtteranceRecord`, mẫu DLQ).
 - Thuật toán chia `train/val/test` cân bằng thời lượng theo từng cụm speaker, bảo đảm **zero speaker leakage**.
 - Code: `src/speech_pipeline/schemas_splits.py`, `labs/lab06_speaker_disjoint_split.py`.
 
-### Module 07 — Duration Bucketing & Incremental Catalog Sync (~2.5 giờ)
+### Module 07: Duration Bucketing & Incremental Catalog Sync (~2.5 giờ)
 - Định lượng **padding waste %** khi batching ngẫu nhiên so với duration-bucketed dynamic frame budget.
 - Đồng bộ tăng dần `DuckDBSpeechCatalog` theo 4 trạng thái (`added`, `modified`, `deleted`, `unchanged`) trong ACID transaction.
 - Code: `src/speech_pipeline/bucketing_sync.py`.
 
-### Module 08 — Capstone Dual-Track (ASR + TTS) & CI/CD DataOps (~3.0 giờ)
+### Module 08: Capstone Dual-Track (ASR + TTS) & CI/CD DataOps (~3.0 giờ)
 - Chạy trọn vẹn DAG 6 bước sinh `asr_manifest.parquet` (`39` utts), `tts_manifest.parquet` (`24` utts), `tts_shards/*.tar` (`2` shards), `manifest.json`, `speech_catalog.duckdb`, và Quality Report.
 - Hiểu 4 GitHub Actions workflows tự động kiểm thử, chạy lịch cron và deploy Pages.
 - Code: `src/speech_pipeline/capstone.py`, `.github/workflows/*.yml`.

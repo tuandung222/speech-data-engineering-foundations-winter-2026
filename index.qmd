@@ -16,7 +16,7 @@ Nếu chỉ mang tư duy xử lý văn bản áp sang âm thanh, bạn sẽ vấ
 2. **Sập bẫy "fake 24 kHz":** File upsample từ tổng đài 8 kHz (G.711, low-pass 3.3 kHz) mang header 24 kHz nhưng mất năng lượng tần số cao → đo **effective bandwidth** (`bw = 2403.9 Hz` vs `6928.0 Hz` trên dữ liệu mẫu).
 3. **Lệch tiêu chuẩn giữa ASR và TTS:** ASR *chấp nhận* dữ liệu nhiễu/băng hẹp (`39/48` clips giữ lại trên bộ mẫu); TTS *đòi hỏi* dữ liệu sạch phòng thu (`24/48` clips, SNR ≥ 20 dB, BW ≥ 5.5 kHz, không clipping, giữ dấu câu ngắt nhịp).
 4. **Rò rỉ người nói (`speaker leakage`):** Chia ngẫu nhiên `train/val/test` theo utterance khiến giọng của cùng một người nằm cả ở `train` lẫn `test`, làm điểm WER/CER đẹp ảo!
-5. **Đốt GPU cho toàn số 0 (`padding waste`):** Ghép ngẫu nhiên clip ngắn (`0.8s`) cùng clip dài (`12.5s`) vào chung batch gây `58.07%` lãng phí đệm trên bộ mô phỏng 80 clip — giảm còn `11.12%` khi sort cùng kích thước batch và **`5.71%`** với dynamic frame budget (`budget=24s`).
+5. **Đốt GPU cho toàn số 0 (`padding waste`):** Ghép ngẫu nhiên clip ngắn (`0.8s`) cùng clip dài (`12.5s`) vào chung batch gây `58.07%` lãng phí đệm trên bộ mô phỏng 80 clip - giảm còn `11.12%` khi sort cùng kích thước batch và **`5.71%`** với dynamic frame budget (`budget=24s`).
 
 ## 2. ASR vs TTS: Hai yêu cầu dữ liệu trái ngược nhau
 
@@ -51,14 +51,14 @@ flowchart LR
 
 | Chặng | Module | Trọng tâm | Thời lượng |
 | --- | --- | --- | --- |
-| **Chặng 1: Lưu trữ & Khám phá** | [01 — Audio Formats & Sharding](docs/01-audio-formats-sharding.qmd) | WAV/FLAC/OGG, WebDataset `.tar` shards, Parquet binary FLAC | ~2.0 giờ |
-| | [02 — SQL Analytics trên Speech Manifest](docs/02-manifest-duckdb-sql.qmd) | DuckDB tính duration share, histogram độ dài, CPS alignment outliers | ~2.0 giờ |
-| | [03 — Chuẩn hóa tín hiệu & VAD](docs/03-signal-prep-vad.qmd) | Stereo->Mono, `resample_poly`, dBFS, Energy VAD & silence trimming | ~2.5 giờ |
-| **Chặng 2: Chất lượng dữ liệu** | [04 — Acoustic QA & Audio Dedup](docs/04-acoustic-qa-dedup.qmd) | Clipping, SNR, effective bandwidth ("fake 24 kHz"), PCM SHA-256 | ~3.0 giờ |
-| | [05 — Vietnamese TN & WER/CER](docs/05-text-norm-wer-cer.qmd) | Unicode NFC vs NFD, tách nhánh TTS/ASR, Levenshtein WER/CER | ~2.5 giờ |
-| **Chặng 3: Production** | [06 — Schema & Speaker-Disjoint Split](docs/06-schemas-speaker-splits.qmd) | Pydantic v2, DLQ, chia `train/val/test` không rò rỉ speaker | ~2.5 giờ |
-| | [07 — Bucketing & Catalog Sync](docs/07-bucketing-catalog-sync.qmd) | Mô phỏng giảm padding waste, DuckDB ACID incremental sync | ~2.5 giờ |
-| **Chặng 4: Tích hợp** | [08 — Dual-Track Capstone & CI/CD](docs/08-capstone-speech-e2e.qmd) | DAG ASR + TTS, WebDataset shards, 4 GitHub Actions workflows | ~3.0 giờ |
+| **Chặng 1: Lưu trữ & Khám phá** | [01 - Audio Formats & Sharding](docs/01-audio-formats-sharding.qmd) | WAV/FLAC/OGG, WebDataset `.tar` shards, Parquet binary FLAC | ~2.0 giờ |
+| | [02 - SQL Analytics trên Speech Manifest](docs/02-manifest-duckdb-sql.qmd) | DuckDB tính duration share, histogram độ dài, CPS alignment outliers | ~2.0 giờ |
+| | [03 - Chuẩn hóa tín hiệu & VAD](docs/03-signal-prep-vad.qmd) | Stereo->Mono, `resample_poly`, dBFS, Energy VAD & silence trimming | ~2.5 giờ |
+| **Chặng 2: Chất lượng dữ liệu** | [04 - Acoustic QA & Audio Dedup](docs/04-acoustic-qa-dedup.qmd) | Clipping, SNR, effective bandwidth ("fake 24 kHz"), PCM SHA-256 | ~3.0 giờ |
+| | [05 - Vietnamese TN & WER/CER](docs/05-text-norm-wer-cer.qmd) | Unicode NFC vs NFD, tách nhánh TTS/ASR, Levenshtein WER/CER | ~2.5 giờ |
+| **Chặng 3: Production** | [06 - Schema & Speaker-Disjoint Split](docs/06-schemas-speaker-splits.qmd) | Pydantic v2, DLQ, chia `train/val/test` không rò rỉ speaker | ~2.5 giờ |
+| | [07 - Bucketing & Catalog Sync](docs/07-bucketing-catalog-sync.qmd) | Mô phỏng giảm padding waste, DuckDB ACID incremental sync | ~2.5 giờ |
+| **Chặng 4: Tích hợp** | [08 - Dual-Track Capstone & CI/CD](docs/08-capstone-speech-e2e.qmd) | DAG ASR + TTS, WebDataset shards, 4 GitHub Actions workflows | ~3.0 giờ |
 
 Xem thêm: **[Thuật ngữ song ngữ Anh–Việt (Glossary)](glossary.qmd)** và **[Giáo trình chi tiết (Syllabus)](syllabus.qmd)**.
 
