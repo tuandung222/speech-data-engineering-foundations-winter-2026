@@ -3,6 +3,7 @@ title: "Module 07 & 08 — Duration Bucketing & Speech DataOps"
 subtitle: "Giảm Padding Waste GPU, DuckDB ACID Catalog Sync & Dual-Track Capstone CI/CD"
 format:
   revealjs:
+    css: ../assets/slides.css
     theme: simple
     slide-number: true
     incremental: true
@@ -33,6 +34,8 @@ Nhắc người học luôn so sánh cùng số lượng batch (`naive` vs `sort
 ## 3. DuckDBSpeechCatalog: Đồng bộ 4 trạng thái ACID
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     In["Curated Records"] --> Diff["So sánh<br/>(audio_sha256, text_sha256, split)"]
     Diff --> Skip["Unchanged"]
@@ -46,6 +49,8 @@ flowchart LR
 ## 4. Dual-Track Speech Capstone DAG
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     I["ingest"] --> A["curate_asr_track"]
     I --> T["curate_tts_track"]

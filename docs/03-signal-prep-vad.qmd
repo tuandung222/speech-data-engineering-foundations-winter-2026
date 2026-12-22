@@ -24,6 +24,8 @@ Từ bước kiểm kê manifest ở [Module 02](02-manifest-duckdb-sql.qmd), ta
 ## 2. Bản chất kỹ thuật: Resampling, dBFS & Energy VAD
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     In["Raw Audio<br/>(Stereo 44.1 kHz)"] --> Mono["1. Downmix Mono<br/>mean(axis=1)"]
     Mono --> Res["2. Polyphase FIR Resample<br/>up = dst/gcd, down = src/gcd"]
@@ -131,6 +133,8 @@ print(f"SAU  chuẩn hóa : shape={std_wav.shape}, sr={std_sr} Hz, peak={np.max(
 ### 4.2 Chạy Energy VAD & vẽ Waveform + đường RMS (dBFS)
 
 ```{python}
+from speech_pipeline.plotting import apply_publication_style
+apply_publication_style()
 import matplotlib.pyplot as plt
 
 clean_rec = next(r for r in manifest if r["meta_tag"] == "clean_studio")

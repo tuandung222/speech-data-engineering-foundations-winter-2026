@@ -22,6 +22,8 @@ Trong các bài toán âm thanh nhiều người nói (*multi-speaker ASR* và *
 ## 2. Bản chất kỹ thuật: Data Contract & Greedy Speaker-Disjoint Split
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     subgraph Bad["Random Split theo Utterance (RÒ RỈ)"]
         B1["spk_01 (câu 1–4)"] --> BTr["train"]
@@ -189,6 +191,8 @@ for bad in rejected:
 ### 4.2 Chạy Speaker-Disjoint Split trên cả nhánh ASR (38 utts) và TTS (23 utts)
 
 ```{python}
+from speech_pipeline.plotting import apply_publication_style
+apply_publication_style()
 import json
 
 import matplotlib.pyplot as plt

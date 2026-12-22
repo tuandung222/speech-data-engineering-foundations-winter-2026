@@ -33,6 +33,8 @@ Song song với bài toán hiệu suất batching, một kho dữ liệu speech 
 ## 2. Bản chất kỹ thuật: Dynamic Frame-Budget Bucketing & ACID Sync
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     Raw["Utterances<br/>(độ dài hỗn loạn 0.8s – 12.5s)"] --> Sort["1. Sắp xếp theo duration_sec"]
     Sort --> Budget["2. Gom batch theo ngân sách<br/>max(batch) * len(batch) <= max_batch_sec"]
@@ -103,6 +105,8 @@ Chi tiết thiết kế đáng chú ý:
 ### 4.1 Mô phỏng Padding Waste trên phân phối 80 clip (0.8s – 12.5s)
 
 ```{python}
+from speech_pipeline.plotting import apply_publication_style
+apply_publication_style()
 import random
 
 import matplotlib.pyplot as plt

@@ -23,6 +23,8 @@ Từng module rời rạc chỉ chứng minh một mảnh ghép cục bộ. Tron
 ## 2. Bản chất kỹ thuật: Kiến trúc Dual-Track Speech DAG
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     Raw["data/sample/<br/>48 FLAC + raw_manifest.jsonl"] --> T1["ingest"]
     T1 --> T2["curate_asr_track<br/>(ASR_PROFILE + TN no-punct)"]
@@ -172,6 +174,10 @@ assert all(ok for _, ok in gates), "Speech quality gate failed!"
 ### 4.3 Trực quan hóa Executive Dashboard (Dual-Track ASR vs TTS)
 
 ```{python}
+#| code-fold: true
+#| code-summary: "Xem code vẽ biểu đồ"
+from speech_pipeline.plotting import apply_publication_style
+apply_publication_style()
 import matplotlib.pyplot as plt
 
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.0))

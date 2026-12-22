@@ -3,6 +3,7 @@ title: "Module 03 & 04 — Signal Prep, VAD & Acoustic QA"
 subtitle: "Polyphase Resampling, dBFS, Energy VAD, phát hiện Fake 24 kHz & PCM SHA-256"
 format:
   revealjs:
+    css: ../assets/slides.css
     theme: simple
     slide-number: true
     incremental: true
@@ -12,6 +13,8 @@ format:
 ## 1. Chuẩn hóa tín hiệu chuẩn công nghiệp
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     S["Stereo 44.1 kHz"] --> M["Mono downmix"] --> R["resample_poly<br/>(anti-aliasing)"] --> N["Peak Normalize<br/>-1.0 dBFS"] --> V["VAD Trim<br/>pad=120 ms"]
 ```

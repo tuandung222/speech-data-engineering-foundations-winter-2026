@@ -52,6 +52,8 @@ Tính tay chính xác cho **1 giờ (3,600 s) audio mono 24 kHz, 16-bit** — ph
 ### 2.2 Lossless vs Lossy & Sharding tuần tự
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     PCM["WAV PCM_16<br/>(Chưa nén)"] --> FLAC["FLAC (Lossless)<br/>Khôi phục bit-exact PCM gốc"]
     PCM --> OGG["OGG Vorbis (Lossy)<br/>Giảm mạnh dung lượng, mất thông tin gốc"]
@@ -139,6 +141,8 @@ for rec in manifest[:4] + manifest[37:39]:
 ### 4.2 Benchmark 5 phương án lưu trữ & trực quan hóa
 
 ```{python}
+from speech_pipeline.plotting import apply_publication_style
+apply_publication_style()
 import tempfile
 from pathlib import Path
 

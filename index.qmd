@@ -32,6 +32,8 @@ Nếu chỉ mang tư duy xử lý văn bản áp sang âm thanh, bạn sẽ vấ
 ## 3. Kiến trúc hệ thống Local-First (ASR + TTS Dual-Track)
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     Raw["Raw Audio (FLAC/WAV)<br/>+ raw_manifest.jsonl"] --> Fmt["Module 01: Codecs<br/>FLAC, OGG, WebDataset Tar"]
     Raw --> SQL["Module 02: DuckDB SQL<br/>Speaker Share & CPS Outliers"]

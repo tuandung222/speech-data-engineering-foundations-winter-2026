@@ -27,6 +27,8 @@ Hậu quả kỹ thuật hoàn toàn đo đếm được:
 ## 2. Bản chất kỹ thuật: Hai nhánh TN đối nghịch & Công thức WER/CER
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     Raw["Transcript gốc<br/>(NFD/NFC, '20/12/2026', '95%', 'TP.HCM.')"] --> NFC["1. Unicode NFC<br/>unicodedata.normalize('NFC', text)"]
     NFC --> Expand["2. Verbalize (TN chung)<br/>Viết tắt, ngày, %, đơn vị, số nguyên"]

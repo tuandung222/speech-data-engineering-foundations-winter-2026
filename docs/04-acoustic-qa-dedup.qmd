@@ -24,6 +24,8 @@ Metadata container (như `sample_rate = 24000` trong `sf.info()`) chỉ cho bi�
 ## 2. Bản chất kỹ thuật: Các chỉ số Acoustic QA & 2 Profile ASR vs TTS
 
 ```{mermaid}
+%%| echo: false
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EFF6FF', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#2563EB', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FFFBEB', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#CBD5E1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart TD
     In["Raw Corpus (48 clips)"] --> M["Đo Acoustic Metrics:<br/>ch, sr, dur, RMS, Clipping, Silence, SNR, BW 95%, PCM SHA-256"]
     M --> P1["ASR_PROFILE (lenient)<br/>mono, sr>=8k, SNR>=8 dB, bw>=1.8 kHz"]
@@ -147,6 +149,8 @@ for item in measured:
 ### 4.2 Trực quan hóa Bản đồ Acoustic QA & Phễu lọc kép ASR vs TTS
 
 ```{python}
+from speech_pipeline.plotting import apply_publication_style
+apply_publication_style()
 import matplotlib.pyplot as plt
 
 from speech_pipeline.acoustic_qa import ASR_PROFILE, TTS_PROFILE, curate_speech_corpus
