@@ -1,6 +1,6 @@
 ---
 title: "Speech Data Engineering cho ASR & TTS"
-subtitle: "Bức tranh toàn cảnh, Audio Codecs, WebDataset Sharding & DuckDB Manifest"
+subtitle: "Tổng quan hệ thống, Audio Codecs, WebDataset Sharding & DuckDB Manifest"
 format:
   revealjs:
     css: ../assets/slides.css
