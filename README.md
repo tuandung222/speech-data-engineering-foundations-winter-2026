@@ -48,3 +48,7 @@ make lint
 make test
 QUARTO_PYTHON=.venv/bin/python quarto preview
 ```
+
+## Lưu ý & Tuyên bố miễn trừ (Disclaimer)
+
+> Toàn bộ nội dung trong repository này được tổng hợp và hệ thống hóa từ các tài liệu học thuật (academic papers), mã nguồn mở và tài liệu kỹ thuật công khai của **cộng đồng Open-source Academic**, phục vụ mục đích học tập và nghiên cứu. Dự án này **không thuộc về, không đại diện cho và không liên kết với bất kỳ tổ chức hay doanh nghiệp nào**.
