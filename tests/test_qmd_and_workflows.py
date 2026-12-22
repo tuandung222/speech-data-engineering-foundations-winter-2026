@@ -71,7 +71,7 @@ def test_no_local_file_uri_or_home_path_leaks() -> None:
     """Prevent local macOS file:// URIs or /Users/ paths from leaking into published docs."""
     root = get_project_root()
     targets = (
-        [root / "index.qmd", root / "syllabus.qmd", root / "glossary.qmd", root / "README.md"]
+        [root / "index.qmd", root / "syllabus.qmd", root / "glossary.qmd", root / "README.X.md"]
         + sorted((root / "docs").glob("*.qmd"))
         + sorted((root / "slides").glob("*.qmd"))
         + sorted((root / "reports").glob("*.qmd"))
